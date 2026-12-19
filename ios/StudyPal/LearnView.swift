@@ -1,0 +1,389 @@
+import SwiftUI
+
+private enum LearnPage: Hashable {
+    case contents(String)
+    case article(String, Int)
+}
+
+struct LearnView: View {
+    @EnvironmentObject private var study: StudyStore
+    @State private var path: [LearnPage] = []
+    @State private var showCreatePack = false
+    @State private var showDocGenerator = false
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    overview
+                    if study.activePack.isBuiltInTrial {
+                        trialBanner
+                    }
+                    if study.courseTracks.isEmpty {
+                        emptyCourseCard
+                    } else {
+                        ForEach(study.courseTracks) { track in
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(track.title)
+                                    .font(.headline)
+                                    .accessibilityAddTraits(.isHeader)
+                                ForEach(track.chapters) { chapter in
+                                    NavigationLink(value: LearnPage.contents(chapter.id)) {
+                                        chapterRow(chapter)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    documentsSection
+                }
+                .padding()
+            }
+            .background(Color.studyBackground)
+            .navigationTitle("学习")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    PackSwitcherToolbarMenu(showCreatePack: $showCreatePack)
+                }
+            }
+            .navigationDestination(for: LearnPage.self, destination: destination)
+            .sheet(isPresented: $showCreatePack) {
+                CreateStudyPackSheet()
+            }
+            .sheet(isPresented: $showDocGenerator) {
+                NavigationStack { DocumentQuizGeneratorView() }
+            }
+        }
+    }
+
+    private var trialBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles")
+                .foregroundStyle(Color.wechatInk)
+            Text("当前为内置「Agent 求职与面试」试用学习包。点击右上角可新建任意学科空间。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.wechat.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var emptyCourseCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            IconTile(symbol: "doc.text.magnifyingglass")
+            Text("还没有课程章节").font(.headline)
+            Text("导入 PDF、DOCX、TXT 或粘贴学习笔记，端侧 AI 会自动提炼知识要点并生成自测题。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button("导入资料并自动生成课程") {
+                showDocGenerator = true
+            }
+            .buttonStyle(ActionButton())
+        }
+        .studyCard()
+    }
+
+    private var documentsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("我的资料库")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button {
+                    showDocGenerator = true
+                } label: {
+                    Label("导入资料", systemImage: "plus")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.wechatInk)
+                }
+            }
+            if study.documents.isEmpty {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "doc.badge.plus")
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("把笔记、教材或论文变成题库").font(.subheadline.weight(.medium))
+                        Text("支持 PDF / DOCX / TXT，纯本机解析与端侧出题")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .studyCard()
+                .onTapGesture { showDocGenerator = true }
+            } else {
+                ForEach(study.documents) { doc in
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "doc.text")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(doc.title).font(.headline).lineLimit(1)
+                            Text("\(doc.content.count.formatted()) 字 · \(doc.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            study.deleteDocument(doc.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .studyCard()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func destination(_ page: LearnPage) -> some View {
+        switch page {
+        case .contents(let id):
+            if let chapter = study.courseChapters.first(where: { $0.id == id }) {
+                CourseContents(chapter: chapter)
+            }
+        case .article(let id, let index):
+            if let chapter = study.courseChapters.first(where: { $0.id == id }),
+               (0...chapter.practiceIndex).contains(index) {
+                CourseArticle(chapter: chapter, index: index) {
+                    guard path.last == page else { return }
+                    if index < chapter.practiceIndex {
+                        path[path.count - 1] = .article(id, index + 1)
+                    } else {
+                        study.complete(chapter)
+                        path.removeLast()
+                    }
+                }
+                .id(page)
+            }
+        }
+    }
+
+    private var overview: some View {
+        let chapters = study.courseChapters
+        let completed = study.completedCourseCount
+        let remaining = chapters.filter { !study.progress.lessons.contains($0.progressID) }
+        let next = remaining.first { study.progress.lessonSteps[$0.progressID] != nil } ?? remaining.first
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(study.activePack.title, systemImage: study.activePack.icon)
+                    .font(.headline)
+                if study.activePack.isBuiltInTrial {
+                    Text("试用")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.wechat.opacity(0.16), in: Capsule())
+                        .foregroundStyle(Color.wechatInk)
+                }
+                Spacer()
+                Label("\(study.progress.streak) 天", systemImage: "flame.fill")
+                    .foregroundStyle(Color.wechatInk)
+                    .font(.subheadline.weight(.semibold))
+            }
+            Text("\(study.activePack.mode.displayName) · 已完成 \(completed) / \(chapters.count) 章 · 今日待复习 \(study.dueReviewQuestions.count) 题")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            ProgressView(value: Double(completed), total: Double(max(1, chapters.count)))
+            if let next {
+                let saved = study.progress.lessonSteps[next.progressID]
+                Button(saved == nil ? "开始下一章" : "继续阅读") {
+                    path.append(.contents(next.id))
+                    if let saved, (0...next.practiceIndex).contains(saved) {
+                        path.append(.article(next.id, saved))
+                    }
+                }
+                .buttonStyle(ActionButton())
+            }
+        }
+        .studyCard()
+    }
+
+    private func chapterRow(_ chapter: CourseChapter) -> some View {
+        let done = study.progress.lessons.contains(chapter.progressID)
+        return HStack(spacing: 12) {
+            IconTile(symbol: done ? "checkmark" : chapter.icon)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(chapter.title).font(.headline)
+                Text(chapter.summary).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .studyCard()
+        .accessibilityValue(done ? "已完成" : "待学习")
+    }
+}
+
+private struct CourseContents: View {
+    let chapter: CourseChapter
+
+    var body: some View {
+        List {
+            Section {
+                Text(chapter.summary)
+            }
+            Section("本章目录") {
+                ForEach(chapter.sections.indices, id: \.self) { index in
+                    NavigationLink(value: LearnPage.article(chapter.id, index)) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(chapter.sections[index].title).font(.headline)
+                            if let topics = chapter.sections[index].topics {
+                                Text(topics).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                NavigationLink(value: LearnPage.article(chapter.id, chapter.practiceIndex)) {
+                    Label("章末实践与牛客练习", systemImage: "hammer")
+                }
+            }
+            if let reference = chapter.reference {
+                Section("参考资料") {
+                    Link(reference.title, destination: reference.url)
+                }
+            }
+        }
+        .navigationTitle(chapter.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct CourseArticle: View {
+    let chapter: CourseChapter
+    let index: Int
+    let onNext: () -> Void
+    @EnvironmentObject private var study: StudyStore
+    @State private var round: PracticeRound?
+
+    private var section: CourseChapter.Section? {
+        chapter.sections.indices.contains(index) ? chapter.sections[index] : nil
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(section == nil ? "章末实践" : "第 \(index + 1) 节 · 共 \(chapter.sections.count) 节")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.wechatInk)
+                    Text(section?.title ?? "把本章知识用起来")
+                        .font(.largeTitle.bold())
+                        .accessibilityAddTraits(.isHeader)
+                }
+
+                if let section {
+                    paragraphs(section.explanation)
+                    if let details = section.details {
+                        ForEach(details.indices, id: \.self) { part in
+                            articleBlock(details[part].title, text: details[part].text)
+                        }
+                    }
+                    articleBlock("工程案例", text: section.example)
+                    if let code = section.code {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("实现示例").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                            ScrollView(.horizontal) {
+                                Text(code)
+                                    .font(.system(.footnote, design: .monospaced))
+                                    .fixedSize()
+                                    .textSelection(.enabled)
+                            }
+                            .padding(12)
+                            .background(Color.studyBackground, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                    if let takeaway = section.takeaway {
+                        articleBlock("面试里怎么讲", text: takeaway)
+                    }
+                } else {
+                    articleBlock("动手实践", text: chapter.exercise)
+                    articleBlock("验收标准", text: chapter.criteria)
+                    relatedQuestions
+                }
+
+                Divider()
+                Button(action: onNext) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(footerTitle).font(.headline)
+                        if index + 1 < chapter.sections.count {
+                            Text(chapter.sections[index + 1].title)
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.wechatInk)
+                .accessibilityIdentifier("course.article.footer")
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
+            .frame(maxWidth: 660)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: .systemBackground))
+        .navigationTitle(chapter.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { study.advance(chapter, to: index) }
+        .sheet(item: $round) { round in
+            NavigationStack { PracticeRoundView(round: round) }
+        }
+    }
+
+    private var footerTitle: String {
+        if index == chapter.practiceIndex {
+            return study.progress.lessons.contains(chapter.progressID) ? "返回目录" : "完成本章"
+        }
+        return index + 1 == chapter.practiceIndex ? "章末实践 →" : "下一节 →"
+    }
+
+    @ViewBuilder
+    private var relatedQuestions: some View {
+        let questions = study.courseQuestions(for: chapter)
+        if !questions.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("牛客对应题").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                ForEach(questions) { question in
+                    Button {
+                        round = PracticeRound(title: "牛客面经", questions: [question])
+                    } label: {
+                        Label(question.prompt, systemImage: "arrow.up.right")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.wechatInk)
+                }
+            }
+        }
+    }
+
+    private func articleBlock(_ title: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            paragraphs(text)
+        }
+    }
+
+    private func paragraphs(_ text: String) -> some View {
+        let paragraphs = text.components(separatedBy: "\n\n")
+        return VStack(alignment: .leading, spacing: 14) {
+            ForEach(paragraphs.indices, id: \.self) { index in
+                Text(paragraphs[index])
+                    .font(.body)
+                    .lineSpacing(6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}

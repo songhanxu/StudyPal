@@ -1,0 +1,699 @@
+import Foundation
+import SQLite3
+import SwiftUI
+
+struct Question: Codable, Identifiable, Hashable {
+    let id: String
+    let title: String
+    let prompt: String
+    let focus: String
+    let answer: String
+    let followUp: String
+    let interview: Interview?
+    var simulation: SimulationQuestion? = nil
+}
+
+struct Interview: Codable, Hashable {
+    struct Source: Codable, Identifiable, Hashable {
+        let id: String
+        let title: String
+        let url: URL
+    }
+
+    let companies: [String]
+    let topics: [String]
+    let sources: [Source]
+    let isAgent: Bool
+    let isStandalone: Bool
+}
+
+enum NowcoderBank {
+    static func load(_ bundle: Bundle = .main) throws -> [Question] {
+        guard let url = bundle.url(forResource: "Nowcoder", withExtension: "json") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try JSONDecoder().decode([Question].self, from: Data(contentsOf: url))
+    }
+}
+
+struct Chapter: Codable, Identifiable, Hashable {
+    let id: String
+    let title: String
+    let icon: String
+    let summary: String
+    let questions: [Question]
+}
+
+enum Curriculum {
+    static func load(_ bundle: Bundle = .main) throws -> [Chapter] {
+        guard let url = bundle.url(forResource: "Curriculum", withExtension: "json") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try JSONDecoder().decode([Chapter].self, from: Data(contentsOf: url))
+    }
+}
+
+struct StudyProgress: Codable {
+    var lessons: Set<String> = []
+    var lessonSteps: [String: Int] = [:]
+    var attempts: [String: Bool] = [:]
+    var reviews: [String: ReviewRecord]? = nil
+    var activity: Set<Date> = []
+    var creditedQuestions: Set<String> = []
+    var deletedInterviewIDs: Set<String>?
+    var dismissedReviewIDs: Set<String>?
+
+    var xp: Int { lessons.count * 20 + creditedQuestions.count * 5 }
+    var streak: Int {
+        let calendar = Calendar.current
+        var day = calendar.startOfDay(for: .now)
+        let activeDays = Set(activity.map { calendar.startOfDay(for: $0) })
+        if !activeDays.contains(day), let yesterday = calendar.date(byAdding: .day, value: -1, to: day) {
+            day = yesterday
+        }
+        var count = 0
+        while activeDays.contains(day) {
+            count += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: day) else { break }
+            day = previous
+        }
+        return count
+    }
+}
+
+@MainActor
+final class StudyStore: ObservableObject {
+    private let builtInChapters: [Chapter]
+    private let builtInTracks: [CourseTrack]
+    private let builtInExternalBank: [Question]
+    private let db: SQLiteDatabase
+    private let defaults: UserDefaults
+    private static let legacyKey = "studyProgress.v1"
+
+    private(set) var currentUserID: String?
+    @Published private(set) var packs: [StudyPack] = []
+    @Published private(set) var activePackID: String = StudyPack.builtInAgentTrialID
+    @Published private(set) var progress: StudyProgress = StudyProgress()
+    @Published private(set) var documents: [StudyDocument] = []
+    private var interviewByID: [String: Question] = [:]
+
+    init(chapters: [Chapter],
+         courseTracks: [CourseTrack],
+         interviewQuestions: [Question],
+         db: SQLiteDatabase = .shared,
+         defaults: UserDefaults = .standard) {
+        self.builtInChapters = chapters
+        self.builtInTracks = courseTracks
+        self.builtInExternalBank = interviewQuestions
+        self.db = db
+        self.defaults = defaults
+    }
+
+    // MARK: - User Session & Strict Account Isolation
+
+    func switchUser(_ userID: String?) {
+        currentUserID = userID
+        guard let userID, !userID.isEmpty else {
+            packs = []
+            documents = []
+            progress = StudyProgress()
+            interviewByID = [:]
+            activePackID = StudyPack.builtInAgentTrialID
+            return
+        }
+
+        migrateLegacyProgressIfNeeded(for: userID)
+        loadPacks(for: userID)
+
+        let savedActive = defaults.string(forKey: activePackDefaultsKey(for: userID))
+        if let savedActive, visiblePacks.contains(where: { $0.id == savedActive }) {
+            activePackID = savedActive
+        } else {
+            activePackID = visiblePacks.first?.id ?? StudyPack.builtInAgentTrialID
+        }
+        reloadActivePackState()
+    }
+
+    private func activePackDefaultsKey(for userID: String) -> String {
+        "xueban.activePack.\(userID)"
+    }
+
+    private func migrateLegacyProgressIfNeeded(for userID: String) {
+        guard let legacyData = defaults.data(forKey: Self.legacyKey),
+              let legacy = try? JSONDecoder().decode(StudyProgress.self, from: legacyData) else { return }
+        let existing = loadProgressFromDB(ownerID: userID, packID: StudyPack.builtInAgentTrialID)
+        if existing.lessons.isEmpty && existing.attempts.isEmpty {
+            saveProgressToDB(legacy, ownerID: userID, packID: StudyPack.builtInAgentTrialID)
+        }
+        defaults.removeObject(forKey: Self.legacyKey)
+    }
+
+    // MARK: - Pack Management
+
+    var visiblePacks: [StudyPack] {
+        packs.filter { !$0.isHidden }
+    }
+
+    var activePack: StudyPack {
+        packs.first(where: { $0.id == activePackID })
+            ?? visiblePacks.first
+            ?? makeBuiltInTrialPack(isHidden: false)
+    }
+
+    var isBuiltInTrialHidden: Bool {
+        packs.first(where: { $0.id == StudyPack.builtInAgentTrialID })?.isHidden ?? false
+    }
+
+    func selectPack(_ packID: String) {
+        guard packs.contains(where: { $0.id == packID }) else { return }
+        activePackID = packID
+        if let userID = currentUserID {
+            defaults.set(packID, forKey: activePackDefaultsKey(for: userID))
+        }
+        reloadActivePackState()
+    }
+
+    @discardableResult
+    func createPack(title: String, subtitle: String, mode: StudyMode, icon: String? = nil) -> StudyPack? {
+        guard let userID = currentUserID else { return nil }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return nil }
+        let cleanSubtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = Date()
+        let pack = StudyPack(
+            id: "pack-\(UUID().uuidString)",
+            title: cleanTitle,
+            subtitle: cleanSubtitle.isEmpty ? mode.coachHint : cleanSubtitle,
+            mode: mode,
+            icon: icon ?? mode.defaultIcon,
+            isBuiltInTrial: false,
+            isHidden: false,
+            tracks: [],
+            chapters: [],
+            externalBank: [],
+            createdAt: now,
+            updatedAt: now
+        )
+        saveCustomPackToDB(pack, ownerID: userID)
+        loadPacks(for: userID)
+        selectPack(pack.id)
+        return pack
+    }
+
+    func deletePack(_ packID: String) {
+        guard let userID = currentUserID, packID != StudyPack.builtInAgentTrialID else { return }
+        try? db.run("DELETE FROM study_packs WHERE owner_id = ? AND id = ?;") { stmt in
+            SQLiteDatabase.bindText(stmt, 1, userID)
+            SQLiteDatabase.bindText(stmt, 2, packID)
+        }
+        try? db.run("DELETE FROM study_progress WHERE owner_id = ? AND pack_id = ?;") { stmt in
+            SQLiteDatabase.bindText(stmt, 1, userID)
+            SQLiteDatabase.bindText(stmt, 2, packID)
+        }
+        try? db.run("DELETE FROM study_documents WHERE owner_id = ? AND pack_id = ?;") { stmt in
+            SQLiteDatabase.bindText(stmt, 1, userID)
+            SQLiteDatabase.bindText(stmt, 2, packID)
+        }
+        loadPacks(for: userID)
+        if activePackID == packID {
+            selectPack(visiblePacks.first?.id ?? StudyPack.builtInAgentTrialID)
+        }
+    }
+
+    func setBuiltInTrialHidden(_ hidden: Bool) {
+        guard let userID = currentUserID else { return }
+        // Keep at least one visible pack so the UI never becomes empty.
+        if hidden && visiblePacks.filter({ $0.id != StudyPack.builtInAgentTrialID }).isEmpty {
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        let emptyPayload = (try? JSONEncoder().encode(StudyPackPayload(tracks: [], chapters: [], externalBank: []))) ?? Data()
+        try? db.run("""
+            INSERT INTO study_packs (id, owner_id, title, subtitle, mode, icon, is_builtin_trial, is_hidden, payload_json, created_at, updated_at)
+            VALUES (?, ?, 'Agent 求职与面试', '内置试用学习包', 'interview', 'point.3.connected.trianglepath.dotted', 1, ?, ?, ?, ?)
+            ON CONFLICT(owner_id, id) DO UPDATE SET is_hidden = excluded.is_hidden, updated_at = excluded.updated_at;
+            """) { stmt in
+            SQLiteDatabase.bindText(stmt, 1, StudyPack.builtInAgentTrialID)
+            SQLiteDatabase.bindText(stmt, 2, userID)
+            sqlite3_bind_int(stmt, 3, hidden ? 1 : 0)
+            SQLiteDatabase.bindBlob(stmt, 4, emptyPayload)
+            sqlite3_bind_double(stmt, 5, now)
+            sqlite3_bind_double(stmt, 6, now)
+        }
+        loadPacks(for: userID)
+        if hidden && activePackID == StudyPack.builtInAgentTrialID, let first = visiblePacks.first {
+            selectPack(first.id)
+        }
+    }
+
+    // MARK: - Study Pack Import / Export
+
+    func exportActivePackData() -> Data? {
+        let pack = activePack
+        let exportable = ExportableStudyPack(
+            title: pack.title,
+            subtitle: pack.subtitle,
+            mode: pack.mode,
+            icon: pack.icon,
+            tracks: pack.tracks,
+            chapters: pack.chapters,
+            externalBank: pack.isBuiltInTrial ? [] : pack.externalBank
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try? encoder.encode(exportable)
+    }
+
+    @discardableResult
+    func importStudyPack(from data: Data) throws -> StudyPack {
+        guard let userID = currentUserID else { throw AuthError.notSignedIn }
+        let imported = try JSONDecoder().decode(ExportableStudyPack.self, from: data)
+        let now = Date()
+        let pack = StudyPack(
+            id: "pack-\(UUID().uuidString)",
+            title: imported.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "导入的学习包" : imported.title,
+            subtitle: imported.subtitle,
+            mode: imported.mode,
+            icon: imported.icon.isEmpty ? imported.mode.defaultIcon : imported.icon,
+            isBuiltInTrial: false,
+            isHidden: false,
+            tracks: imported.tracks,
+            chapters: imported.chapters,
+            externalBank: imported.externalBank,
+            createdAt: now,
+            updatedAt: now
+        )
+        saveCustomPackToDB(pack, ownerID: userID)
+        loadPacks(for: userID)
+        selectPack(pack.id)
+        return pack
+    }
+
+    // MARK: - Documents & AI-Generated Content
+
+    @discardableResult
+    func addDocument(title: String, filename: String, content: String) -> StudyDocument? {
+        guard let userID = currentUserID else { return nil }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanContent.isEmpty else { return nil }
+        let doc = StudyDocument(
+            id: UUID().uuidString,
+            packID: activePackID,
+            title: cleanTitle.isEmpty ? (filename.isEmpty ? "学习资料" : filename) : cleanTitle,
+            filename: filename,
+            content: cleanContent,
+            createdAt: Date()
+        )
+        try? db.run("""
+            INSERT INTO study_documents (id, owner_id, pack_id, title, filename, content, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?);
+            """) { stmt in
+            SQLiteDatabase.bindText(stmt, 1, doc.id)
+            SQLiteDatabase.bindText(stmt, 2, userID)
+            SQLiteDatabase.bindText(stmt, 3, doc.packID)
+            SQLiteDatabase.bindText(stmt, 4, doc.title)
+            SQLiteDatabase.bindText(stmt, 5, doc.filename)
+            SQLiteDatabase.bindText(stmt, 6, doc.content)
+            sqlite3_bind_double(stmt, 7, doc.createdAt.timeIntervalSince1970)
+        }
+        loadDocuments(ownerID: userID, packID: activePackID)
+        return doc
+    }
+
+    func deleteDocument(_ docID: String) {
+        guard let userID = currentUserID else { return }
+        try? db.run("DELETE FROM study_documents WHERE owner_id = ? AND id = ?;") { stmt in
+            SQLiteDatabase.bindText(stmt, 1, userID)
+            SQLiteDatabase.bindText(stmt, 2, docID)
+        }
+        loadDocuments(ownerID: userID, packID: activePackID)
+    }
+
+    /// Saves an AI-generated course chapter and quiz chapter into the active pack.
+    /// If the active pack is the read-only built-in trial, automatically creates a personal custom pack for the user.
+    func saveGeneratedStudyMaterial(_ material: GeneratedStudyMaterial, sourceTitle: String) {
+        guard let userID = currentUserID else { return }
+        var targetPack = activePack
+        if targetPack.isBuiltInTrial {
+            if let created = createPack(
+                title: sourceTitle.isEmpty ? "我的学习笔记" : sourceTitle,
+                subtitle: "由本地资料通过端侧 AI 生成",
+                mode: .general
+            ) {
+                targetPack = created
+            } else {
+                return
+            }
+        }
+
+        let chapterID = "gen-\(UUID().uuidString.prefix(8))"
+        let sections = material.keyPoints.enumerated().map { idx, point in
+            CourseChapter.Section(
+                title: point.title.isEmpty ? "要点 \(idx + 1)" : point.title,
+                explanation: point.detail,
+                example: point.example,
+                code: nil,
+                topics: nil,
+                details: nil,
+                takeaway: nil
+            )
+        }
+        let courseChapter = CourseChapter(
+            id: chapterID,
+            title: sourceTitle.isEmpty ? "AI 精讲章节" : sourceTitle,
+            icon: "sparkles",
+            summary: material.summary,
+            sections: sections.isEmpty ? [CourseChapter.Section(title: "核心摘要", explanation: material.summary, example: "", code: nil, topics: nil, details: nil, takeaway: nil)] : sections,
+            exercise: "合上资料，用自己的话复述本章的 \(max(1, material.keyPoints.count)) 个核心要点，并完成配套自测题。",
+            criteria: "能够不看笔记讲清核心原理，并正确回答配套自测题。",
+            reference: nil,
+            nowcoderIDs: nil
+        )
+
+        let quizQuestions = material.questions.enumerated().map { idx, item in
+            Question(
+                id: "\(chapterID)-q\(idx + 1)",
+                title: item.title.isEmpty ? "自测题 \(idx + 1)" : item.title,
+                prompt: item.prompt,
+                focus: item.focus,
+                answer: item.answer,
+                followUp: item.followUp,
+                interview: nil
+            )
+        }
+        let quizChapter = Chapter(
+            id: chapterID,
+            title: sourceTitle.isEmpty ? "AI 自测题集" : sourceTitle,
+            icon: "sparkles",
+            summary: material.summary,
+            questions: quizQuestions
+        )
+
+        if targetPack.tracks.isEmpty {
+            targetPack.tracks = [CourseTrack(id: "track-ai", title: "我的资料课程", chapters: [courseChapter])]
+        } else {
+            var first = targetPack.tracks[0]
+            first = CourseTrack(id: first.id, title: first.title, chapters: first.chapters + [courseChapter])
+            targetPack.tracks[0] = first
+        }
+        targetPack.chapters.append(quizChapter)
+        targetPack.updatedAt = Date()
+
+        saveCustomPackToDB(targetPack, ownerID: userID)
+        loadPacks(for: userID)
+        reloadActivePackState()
+    }
+
+    // MARK: - Active Pack Computed Properties (Backward-Compatible API)
+
+    var chapters: [Chapter] { activePack.chapters }
+    var courseTracks: [CourseTrack] { activePack.tracks }
+    var interviewQuestions: [Question] { activePack.externalBank }
+
+    var questions: [Question] { chapters.flatMap(\.questions) }
+    var availableInterviewQuestions: [Question] { interviewQuestions.filter { !isDeleted($0) } }
+    var deletedInterviewQuestions: [Question] { interviewQuestions.filter { isDeleted($0) } }
+    var randomQuestions: [Question] { randomCandidates(in: questions) }
+
+    func randomCandidates(in candidates: [Question]) -> [Question] {
+        candidates.filter {
+            $0.interview?.isStandalone != false && !isDeleted($0) && !isMastered($0)
+        }
+    }
+
+    var allActiveQuestions: [Question] {
+        questions + availableInterviewQuestions
+    }
+
+    /// Questions due for spaced-repetition review today (or marked pending review).
+    var dueReviewQuestions: [Question] {
+        let now = Date()
+        return allActiveQuestions.filter { question in
+            if progress.dismissedReviewIDs?.contains(question.id) == true { return false }
+            if let rec = progress.reviews?[question.id] {
+                return rec.nextReviewAt <= now || rec.mastery != .good
+            }
+            return progress.attempts[question.id] == false
+        }
+    }
+
+    var mistakes: [Question] {
+        allActiveQuestions.filter { isPendingReview($0) }
+    }
+
+    var masteredQuestions: [Question] {
+        allActiveQuestions.filter { isMastered($0) }
+    }
+
+    func reviewRecord(for question: Question) -> ReviewRecord? {
+        progress.reviews?[question.id]
+    }
+
+    func isPendingReview(_ question: Question) -> Bool {
+        if progress.dismissedReviewIDs?.contains(question.id) == true { return false }
+        if let rec = progress.reviews?[question.id] {
+            return rec.mastery != .good
+        }
+        return progress.attempts[question.id] == false
+    }
+
+    func removeFromReview(_ question: Question) {
+        guard isPendingReview(question) else { return }
+        var ids = progress.dismissedReviewIDs ?? []
+        ids.insert(question.id)
+        progress.dismissedReviewIDs = ids
+        persist()
+    }
+
+    func isMastered(_ question: Question) -> Bool {
+        if let rec = progress.reviews?[question.id] {
+            return rec.mastery == .good
+        }
+        return progress.attempts[question.id] == true
+    }
+
+    func isDeleted(_ question: Question) -> Bool {
+        progress.deletedInterviewIDs?.contains(question.id) == true
+    }
+
+    func deleteInterviewQuestion(_ question: Question) {
+        guard interviewByID[question.id] != nil else { return }
+        var ids = progress.deletedInterviewIDs ?? []
+        if ids.insert(question.id).inserted {
+            progress.deletedInterviewIDs = ids
+            persist()
+        }
+    }
+
+    func restoreInterviewQuestion(_ question: Question) {
+        guard var ids = progress.deletedInterviewIDs, ids.remove(question.id) != nil else { return }
+        progress.deletedInterviewIDs = ids.isEmpty ? nil : ids
+        persist()
+    }
+
+    var courseChapters: [CourseChapter] { courseTracks.flatMap(\.chapters) }
+    var completedCourseCount: Int {
+        courseChapters.filter { progress.lessons.contains($0.progressID) }.count
+    }
+
+    func courseQuestions(for chapter: CourseChapter) -> [Question] {
+        (chapter.nowcoderIDs ?? []).compactMap { interviewByID[$0] }.filter { !isDeleted($0) }
+    }
+
+    func advance(_ chapter: CourseChapter, to step: Int) {
+        guard !progress.lessons.contains(chapter.progressID) else { return }
+        progress.lessonSteps[chapter.progressID] = step
+        persist()
+    }
+
+    func complete(_ chapter: CourseChapter) {
+        progress.lessons.insert(chapter.progressID)
+        progress.lessonSteps.removeValue(forKey: chapter.progressID)
+        saveActivity()
+    }
+
+    func record(_ question: Question, correct: Bool) {
+        recordReview(question, quality: correct ? .good : .again)
+    }
+
+    func recordReview(_ question: Question, quality: ReviewQuality) {
+        progress.attempts[question.id] = quality.isMastered
+        var reviews = progress.reviews ?? [:]
+        reviews[question.id] = ReviewRecord.next(from: reviews[question.id], quality: quality)
+        progress.reviews = reviews
+        progress.dismissedReviewIDs?.remove(question.id)
+        if quality.isMastered { progress.creditedQuestions.insert(question.id) }
+        saveActivity()
+    }
+
+    private func saveActivity() {
+        progress.activity.insert(Calendar.current.startOfDay(for: .now))
+        persist()
+    }
+
+    private func persist() {
+        guard let userID = currentUserID else { return }
+        saveProgressToDB(progress, ownerID: userID, packID: activePackID)
+    }
+
+    // MARK: - SQLite Persistence Helpers
+
+    private func makeBuiltInTrialPack(isHidden: Bool) -> StudyPack {
+        StudyPack(
+            id: StudyPack.builtInAgentTrialID,
+            title: "Agent 求职与面试",
+            subtitle: "内置试用学习包 · 25 章路线、84 题与 3,832 条面经",
+            mode: .interview,
+            icon: "point.3.connected.trianglepath.dotted",
+            isBuiltInTrial: true,
+            isHidden: isHidden,
+            tracks: builtInTracks,
+            chapters: builtInChapters,
+            externalBank: builtInExternalBank,
+            createdAt: Date(timeIntervalSince1970: 0),
+            updatedAt: Date(timeIntervalSince1970: 0)
+        )
+    }
+
+    private func loadPacks(for ownerID: String) {
+        var builtInHidden = false
+        var customPacks: [StudyPack] = []
+
+        let rows = (try? db.query("""
+            SELECT id, title, subtitle, mode, icon, is_builtin_trial, is_hidden, payload_json, created_at, updated_at
+            FROM study_packs
+            WHERE owner_id = ?
+            ORDER BY updated_at DESC;
+            """, bind: { stmt in
+            SQLiteDatabase.bindText(stmt, 1, ownerID)
+        }) { stmt -> StudyPack? in
+            guard let id = SQLiteDatabase.readText(stmt, 0),
+                  let title = SQLiteDatabase.readText(stmt, 1),
+                  let subtitle = SQLiteDatabase.readText(stmt, 2),
+                  let modeRaw = SQLiteDatabase.readText(stmt, 3),
+                  let icon = SQLiteDatabase.readText(stmt, 4) else { return nil }
+            let isBuiltIn = sqlite3_column_int(stmt, 5) != 0
+            let isHidden = sqlite3_column_int(stmt, 6) != 0
+            if isBuiltIn && id == StudyPack.builtInAgentTrialID {
+                builtInHidden = isHidden
+                return nil
+            }
+            let payloadData = SQLiteDatabase.readBlob(stmt, 7)
+            let payload = (try? JSONDecoder().decode(StudyPackPayload.self, from: payloadData))
+                ?? StudyPackPayload(tracks: [], chapters: [], externalBank: [])
+            return StudyPack(
+                id: id,
+                title: title,
+                subtitle: subtitle,
+                mode: StudyMode(rawValue: modeRaw) ?? .general,
+                icon: icon,
+                isBuiltInTrial: false,
+                isHidden: isHidden,
+                tracks: payload.tracks,
+                chapters: payload.chapters,
+                externalBank: payload.externalBank,
+                createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8)),
+                updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
+            )
+        }) ?? []
+
+        customPacks = rows
+        packs = customPacks + [makeBuiltInTrialPack(isHidden: builtInHidden)]
+    }
+
+    private func saveCustomPackToDB(_ pack: StudyPack, ownerID: String) {
+        let payload = StudyPackPayload(tracks: pack.tracks, chapters: pack.chapters, externalBank: pack.externalBank)
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+        try? db.run("""
+            INSERT INTO study_packs (id, owner_id, title, subtitle, mode, icon, is_builtin_trial, is_hidden, payload_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+            ON CONFLICT(owner_id, id) DO UPDATE SET
+                title = excluded.title,
+                subtitle = excluded.subtitle,
+                mode = excluded.mode,
+                icon = excluded.icon,
+                is_hidden = excluded.is_hidden,
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at;
+            """) { stmt in
+            SQLiteDatabase.bindText(stmt, 1, pack.id)
+            SQLiteDatabase.bindText(stmt, 2, ownerID)
+            SQLiteDatabase.bindText(stmt, 3, pack.title)
+            SQLiteDatabase.bindText(stmt, 4, pack.subtitle)
+            SQLiteDatabase.bindText(stmt, 5, pack.mode.rawValue)
+            SQLiteDatabase.bindText(stmt, 6, pack.icon)
+            sqlite3_bind_int(stmt, 7, pack.isHidden ? 1 : 0)
+            SQLiteDatabase.bindBlob(stmt, 8, data)
+            sqlite3_bind_double(stmt, 9, pack.createdAt.timeIntervalSince1970)
+            sqlite3_bind_double(stmt, 10, pack.updatedAt.timeIntervalSince1970)
+        }
+    }
+
+    private func reloadActivePackState() {
+        let bank = activePack.externalBank
+        interviewByID = Dictionary(bank.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let userID = currentUserID else {
+            progress = StudyProgress()
+            documents = []
+            return
+        }
+        progress = loadProgressFromDB(ownerID: userID, packID: activePackID)
+        loadDocuments(ownerID: userID, packID: activePackID)
+    }
+
+    private func loadProgressFromDB(ownerID: String, packID: String) -> StudyProgress {
+        let rows = (try? db.query("""
+            SELECT progress_json FROM study_progress WHERE owner_id = ? AND pack_id = ? LIMIT 1;
+            """, bind: { stmt in
+            SQLiteDatabase.bindText(stmt, 1, ownerID)
+            SQLiteDatabase.bindText(stmt, 2, packID)
+        }) { stmt -> StudyProgress? in
+            let data = SQLiteDatabase.readBlob(stmt, 0)
+            return try? JSONDecoder().decode(StudyProgress.self, from: data)
+        }) ?? []
+        return rows.first ?? StudyProgress()
+    }
+
+    private func saveProgressToDB(_ progress: StudyProgress, ownerID: String, packID: String) {
+        guard let data = try? JSONEncoder().encode(progress) else { return }
+        try? db.run("""
+            INSERT INTO study_progress (owner_id, pack_id, progress_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(owner_id, pack_id) DO UPDATE SET
+                progress_json = excluded.progress_json,
+                updated_at = excluded.updated_at;
+            """) { stmt in
+            SQLiteDatabase.bindText(stmt, 1, ownerID)
+            SQLiteDatabase.bindText(stmt, 2, packID)
+            SQLiteDatabase.bindBlob(stmt, 3, data)
+            sqlite3_bind_double(stmt, 4, Date().timeIntervalSince1970)
+        }
+    }
+
+    private func loadDocuments(ownerID: String, packID: String) {
+        documents = (try? db.query("""
+            SELECT id, pack_id, title, filename, content, created_at
+            FROM study_documents
+            WHERE owner_id = ? AND pack_id = ?
+            ORDER BY created_at DESC;
+            """, bind: { stmt in
+            SQLiteDatabase.bindText(stmt, 1, ownerID)
+            SQLiteDatabase.bindText(stmt, 2, packID)
+        }) { stmt -> StudyDocument? in
+            guard let id = SQLiteDatabase.readText(stmt, 0),
+                  let pack = SQLiteDatabase.readText(stmt, 1),
+                  let title = SQLiteDatabase.readText(stmt, 2),
+                  let filename = SQLiteDatabase.readText(stmt, 3),
+                  let content = SQLiteDatabase.readText(stmt, 4) else { return nil }
+            return StudyDocument(
+                id: id,
+                packID: pack,
+                title: title,
+                filename: filename,
+                content: content,
+                createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5))
+            )
+        }) ?? []
+    }
+}

@@ -1,0 +1,538 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Reusable Space Switcher Toolbar Button
+
+struct PackSwitcherToolbarMenu: View {
+    @EnvironmentObject private var study: StudyStore
+    @Binding var showCreatePack: Bool
+
+    var body: some View {
+        Menu {
+            ForEach(study.visiblePacks) { pack in
+                Button {
+                    study.selectPack(pack.id)
+                } label: {
+                    let suffix = pack.isBuiltInTrial ? "（试用）" : ""
+                    if pack.id == study.activePack.id {
+                        Label("\(pack.title)\(suffix)", systemImage: "checkmark")
+                    } else {
+                        Label("\(pack.title)\(suffix)", systemImage: pack.icon)
+                    }
+                }
+            }
+            Divider()
+            Button {
+                showCreatePack = true
+            } label: {
+                Label("新建学习空间", systemImage: "plus")
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(study.activePack.title)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Color.wechatInk)
+        }
+    }
+}
+
+// MARK: - Create Study Space Sheet
+
+struct CreateStudyPackSheet: View {
+    @EnvironmentObject private var study: StudyStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var subtitle = ""
+    @State private var mode: StudyMode = .general
+    @State private var selectedIcon = "book.closed.fill"
+
+    private let iconChoices = [
+        "book.closed.fill", "graduationcap.fill", "cpu", "function",
+        "globe.asia.australia.fill", "doc.text.magnifyingglass",
+        "briefcase.fill", "bubble.left.and.text.bubble.right.fill", "sparkles"
+    ]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("学习主题") {
+                    TextField("例如：操作系统、雅思口语、PMP 备考", text: $title)
+                    TextField("简短目标或说明（可选）", text: $subtitle)
+                }
+                Section {
+                    Picker("学习场景", selection: $mode) {
+                        ForEach(StudyMode.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    .onChange(of: mode) { _, newValue in
+                        selectedIcon = newValue.defaultIcon
+                    }
+                } footer: {
+                    Text(mode.coachHint)
+                }
+                Section("图标") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 10) {
+                        ForEach(iconChoices, id: \.self) { symbol in
+                            Button {
+                                selectedIcon = symbol
+                            } label: {
+                                Image(systemName: symbol)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(selectedIcon == symbol ? Color.black.opacity(0.85) : Color.wechatInk)
+                                    .frame(width: 42, height: 42)
+                                    .background(
+                                        selectedIcon == symbol ? Color.wechat : Color.wechat.opacity(0.14),
+                                        in: RoundedRectangle(cornerRadius: 10)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section {
+                    Button("创建并切换到该空间") {
+                        if study.createPack(title: title, subtitle: subtitle, mode: mode, icon: selectedIcon) != nil {
+                            dismiss()
+                        }
+                    }
+                    .buttonStyle(ActionButton())
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .navigationTitle("新建学习空间")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Document-to-Course & Quiz Generator (On-Device AI)
+
+struct DocumentQuizGeneratorView: View {
+    @EnvironmentObject private var study: StudyStore
+    @EnvironmentObject private var ai: ModelSetup
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var docTitle = ""
+    @State private var filename = ""
+    @State private var content = ""
+    @State private var showImporter = false
+    @State private var importError: String?
+    @State private var isGenerating = false
+    @State private var generated: GeneratedStudyMaterial?
+    @State private var genError: String?
+    @State private var savedNotice: String?
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("资料标题（例如：第 3 章 进程调度）", text: $docTitle)
+                Button {
+                    showImporter = true
+                } label: {
+                    Label(filename.isEmpty ? "从「文件」导入 PDF / DOCX / TXT" : "已导入：\(filename)", systemImage: "doc.badge.plus")
+                }
+                TextField("或直接粘贴笔记、教材段落、文章正文…", text: $content, axis: .vertical)
+                    .lineLimit(6...14)
+            } header: {
+                Text("学习资料（当前空间：\(study.activePack.title)）")
+            } footer: {
+                Text("导入的文档仅保存在当前账号的本机 SQLite 数据库中。若当前处于「Agent 试用包」，生成内容会自动新建你的专属空间保存。")
+            }
+
+            if let importError {
+                Section {
+                    Text(importError).font(.footnote).foregroundStyle(.red)
+                }
+            }
+
+            Section {
+                Button {
+                    saveDocumentOnly()
+                } label: {
+                    Label("仅保存为空间资料", systemImage: "tray.and.arrow.down")
+                }
+                .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isGenerating)
+
+                Button {
+                    runGeneration()
+                } label: {
+                    if isGenerating {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("端侧 AI 正在提炼要点并出题…")
+                        }
+                    } else {
+                        Text("端侧 AI 生成知识卡片与自测题")
+                    }
+                }
+                .buttonStyle(ActionButton())
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isGenerating)
+            }
+
+            if let genError {
+                Section("提示") {
+                    Text(genError).font(.footnote).foregroundStyle(.red)
+                    if ai.model == nil {
+                        NavigationLink("去安装端侧模型") { ModelSetupView() }
+                    }
+                }
+            }
+
+            if let savedNotice {
+                Section {
+                    Label(savedNotice, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Color.wechatInk)
+                }
+            }
+
+            if let generated {
+                Section("已生成并保存到空间") {
+                    Text(generated.summary).font(.subheadline)
+                    LabeledContent("提炼核心要点", value: "\(generated.keyPoints.count) 个")
+                    LabeledContent("生成自测题目", value: "\(generated.questions.count) 道")
+                    Button("完成并返回") { dismiss() }
+                }
+            }
+        }
+        .navigationTitle("导入资料与自动出题")
+        .navigationBarTitleDisplayMode(.inline)
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: ResumeDocument.allowedTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                importError = nil
+                Task {
+                    do {
+                        let extracted = try await Task.detached(priority: .userInitiated) {
+                            try ResumeDocument.read(url)
+                        }.value
+                        await MainActor.run {
+                            filename = url.lastPathComponent
+                            if docTitle.isEmpty {
+                                docTitle = url.deletingPathExtension().lastPathComponent
+                            }
+                            content = extracted
+                        }
+                    } catch {
+                        await MainActor.run {
+                            importError = error.localizedDescription
+                        }
+                    }
+                }
+            case .failure(let error):
+                importError = error.localizedDescription
+            }
+        }
+    }
+
+    private func saveDocumentOnly() {
+        let title = docTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if study.addDocument(title: title, filename: filename, content: content) != nil {
+            savedNotice = "已保存到当前空间的「我的资料」"
+        }
+    }
+
+    private func runGeneration() {
+        guard let model = ai.model else {
+            genError = "请先安装端侧模型后再使用 AI 自动出题。"
+            return
+        }
+        let cleanContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanContent.isEmpty else { return }
+        let title = docTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (filename.isEmpty ? "自定义资料" : filename)
+            : docTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        _ = study.addDocument(title: title, filename: filename, content: cleanContent)
+
+        isGenerating = true
+        genError = nil
+        savedNotice = nil
+
+        let req = CoachRequest.studyMaterialQuiz(
+            title: title,
+            content: cleanContent,
+            subject: study.activePack.title,
+            mode: study.activePack.mode
+        )
+        Task {
+            do {
+                let output = try await model.generate(req)
+                let parsed = try GeneratedStudyMaterial.parse(output)
+                await MainActor.run {
+                    study.saveGeneratedStudyMaterial(parsed, sourceTitle: title)
+                    generated = parsed
+                    savedNotice = "已生成课程章节与 \(parsed.questions.count) 道自测题，可在「学习」和「练习」中查看。"
+                    isGenerating = false
+                }
+            } catch {
+                await MainActor.run {
+                    genError = error.localizedDescription
+                    isGenerating = false
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Study Pack Management View (Profile)
+
+struct StudyPackManagementView: View {
+    @EnvironmentObject private var study: StudyStore
+    @State private var showCreatePack = false
+    @State private var showImporter = false
+    @State private var showExporter = false
+    @State private var exportDocument: StudyPackFileDocument?
+    @State private var notice: String?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        List {
+            Section("我的学习空间") {
+                ForEach(study.visiblePacks) { pack in
+                    Button {
+                        study.selectPack(pack.id)
+                    } label: {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: pack.icon)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(pack.title).font(.headline).foregroundStyle(.primary)
+                                    if pack.isBuiltInTrial {
+                                        Text("试用")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.wechat.opacity(0.16), in: Capsule())
+                                            .foregroundStyle(Color.wechatInk)
+                                    }
+                                }
+                                Text("\(pack.mode.displayName) · \(pack.totalCourseChapters) 章 · \(pack.totalQuestions.formatted()) 题")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if pack.id == study.activePack.id {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.wechatInk)
+                                    .font(.body.weight(.semibold))
+                            }
+                        }
+                    }
+                    .swipeActions(edge: .trailing) {
+                        if !pack.isBuiltInTrial {
+                            Button("删除", role: .destructive) {
+                                study.deletePack(pack.id)
+                            }
+                        }
+                    }
+                }
+                Button {
+                    showCreatePack = true
+                } label: {
+                    Label("新建学习空间", systemImage: "plus.circle")
+                }
+            }
+
+            Section("内置试用包") {
+                if study.isBuiltInTrialHidden {
+                    Button("恢复「Agent 求职与面试（试用）」") {
+                        study.setBuiltInTrialHidden(false)
+                    }
+                } else {
+                    Button("隐藏「Agent 求职与面试（试用）」") {
+                        study.setBuiltInTrialHidden(true)
+                    }
+                    .disabled(study.visiblePacks.filter { !$0.isBuiltInTrial }.isEmpty)
+                }
+            }
+
+            Section {
+                Button {
+                    showImporter = true
+                } label: {
+                    Label("导入学习包（.json）", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    if let data = study.exportActivePackData() {
+                        exportDocument = StudyPackFileDocument(data: data)
+                        showExporter = true
+                    }
+                } label: {
+                    Label("导出当前空间为学习包", systemImage: "square.and.arrow.up")
+                }
+            } header: {
+                Text("学习包导入与导出")
+            } footer: {
+                Text("导出的学习包仅包含课程与题目结构，不包含个人账号与做题记录。")
+            }
+
+            if let notice {
+                Section { Text(notice).font(.footnote).foregroundStyle(Color.wechatInk) }
+            }
+            if let errorMessage {
+                Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle("学习空间管理")
+        .sheet(isPresented: $showCreatePack) {
+            CreateStudyPackSheet()
+        }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+            errorMessage = nil
+            notice = nil
+            switch result {
+            case .success(let url):
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let data = try Data(contentsOf: url)
+                    let pack = try study.importStudyPack(from: data)
+                    notice = "已导入学习包「\(pack.title)」并切换为当前空间。"
+                } catch {
+                    errorMessage = "导入失败：\(error.localizedDescription)"
+                }
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            }
+        }
+        .fileExporter(
+            isPresented: $showExporter,
+            document: exportDocument,
+            contentType: .json,
+            defaultFilename: "\(study.activePack.title).studypack"
+        ) { result in
+            if case .success = result {
+                notice = "已导出「\(study.activePack.title)」学习包。"
+            }
+        }
+    }
+}
+
+// MARK: - Account Management View (Upgrade Guest, Switch, Delete)
+
+struct AccountManagementView: View {
+    @EnvironmentObject private var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var displayName = ""
+    @State private var upgradeUsername = ""
+    @State private var upgradePassword = ""
+    @State private var message: String?
+    @State private var errorMessage: String?
+    @State private var confirmDelete = false
+
+    var body: some View {
+        Form {
+            if let user = auth.currentUser {
+                Section("当前账号") {
+                    LabeledContent("身份", value: user.badgeText)
+                    if let username = user.username {
+                        LabeledContent("账号名", value: username)
+                    }
+                    LabeledContent("注册时间", value: user.createdAt.formatted(date: .abbreviated, time: .shortened))
+                }
+
+                Section("修改昵称") {
+                    TextField("输入新昵称", text: $displayName)
+                    Button("保存昵称") {
+                        do {
+                            try auth.updateDisplayName(displayName)
+                            message = "昵称已更新"
+                            errorMessage = nil
+                        } catch {
+                            errorMessage = error.localizedDescription
+                        }
+                    }
+                    .disabled(displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if user.isGuest {
+                    Section {
+                        TextField("设置账号名或邮箱（3–24 位）", text: $upgradeUsername)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("设置密码（至少 6 位）", text: $upgradePassword)
+                        Button("升级为正式账号（保留全部数据）") {
+                            do {
+                                try auth.upgradeGuest(username: upgradeUsername, displayName: displayName, password: upgradePassword)
+                                message = "已升级为正式账号，你的所有学习空间与记录均已保留。"
+                                errorMessage = nil
+                            } catch {
+                                errorMessage = error.localizedDescription
+                            }
+                        }
+                        .buttonStyle(ActionButton())
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    } header: {
+                        Text("升级访客账号")
+                    } footer: {
+                        Text("升级后可通过账号密码重新登录，并与其他本机账号严格隔离。")
+                    }
+                }
+
+                if let message {
+                    Section { Text(message).font(.footnote).foregroundStyle(Color.wechatInk) }
+                }
+                if let errorMessage {
+                    Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
+                }
+
+                if auth.savedAccounts.count > 1 {
+                    Section("切换本机账号") {
+                        ForEach(auth.savedAccounts.filter { $0.id != user.id }) { other in
+                            Button {
+                                auth.switchAccount(to: other)
+                                dismiss()
+                            } label: {
+                                LabeledContent(other.displayName, value: other.username ?? other.badgeText)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Button("退出登录") {
+                        auth.signOut()
+                        dismiss()
+                    }
+                    Button("永久注销账号并清除本机数据", role: .destructive) {
+                        confirmDelete = true
+                    }
+                }
+            }
+        }
+        .navigationTitle("账号与隔离")
+        .onAppear {
+            displayName = auth.currentUser?.displayName ?? ""
+        }
+        .alert("确认注销账号？", isPresented: $confirmDelete) {
+            Button("取消", role: .cancel) {}
+            Button("永久注销", role: .destructive) {
+                try? auth.deleteCurrentAccount()
+                dismiss()
+            }
+        } message: {
+            Text("该账号下的所有学习空间、导入资料、做题进度和 AI 记录都将从本机 SQLite 数据库中永久删除，且无法恢复。")
+        }
+    }
+}

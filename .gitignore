@@ -1,0 +1,19 @@
+# macOS & Xcode
+.DS_Store
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+ios/LlamaRuntime/.swiftpm/
+
+# Local models, databases & secrets
+*.gguf
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+*.pem
+*.key
+*.p8
+*.log

@@ -1,0 +1,574 @@
+import SwiftUI
+
+struct PracticeRound: Identifiable {
+    let id = UUID()
+    let title: String
+    let questions: [Question]
+}
+
+struct PracticeView: View {
+    @EnvironmentObject private var study: StudyStore
+    @State private var round: PracticeRound?
+    @State private var showCreatePack = false
+    @State private var showDocGenerator = false
+
+    var body: some View {
+        let interviewCandidates = study.randomCandidates(in: study.interviewQuestions)
+        let dueQuestions = study.dueReviewQuestions
+        NavigationStack {
+            List {
+                Section {
+                    Button {
+                        round = PracticeRound(title: "今日间隔复习", questions: dueQuestions)
+                    } label: {
+                        LabeledContent {
+                            Text(dueQuestions.count.formatted())
+                                .foregroundStyle(dueQuestions.isEmpty ? Color.secondary : Color.wechatInk)
+                                .fontWeight(.semibold)
+                        } label: {
+                            Label("今日待复习（间隔记忆）", systemImage: "clock.arrow.circlepath")
+                        }
+                    }
+                    .disabled(dueQuestions.isEmpty)
+
+                    Button {
+                        let questions = study.randomQuestions.shuffled().prefix(5)
+                        round = PracticeRound(title: "随机练习", questions: Array(questions))
+                    } label: {
+                        Label("随机练习 · 5 题", systemImage: "shuffle")
+                    }
+                    .disabled(study.randomQuestions.isEmpty)
+
+                    Button {
+                        round = PracticeRound(title: "待复习题", questions: study.mistakes)
+                    } label: {
+                        LabeledContent {
+                            Text(study.mistakes.count.formatted())
+                        } label: {
+                            Label("错题与待复习", systemImage: "arrow.counterclockwise")
+                        }
+                    }
+                    .disabled(study.mistakes.isEmpty)
+                } header: {
+                    Text(study.activePack.title)
+                } footer: {
+                    Text("先思考或口述回答，再对照解析按「忘了 / 模糊 / 已掌握」自评，系统自动安排下次复习时间。")
+                }
+
+                if !study.interviewQuestions.isEmpty {
+                    Section(study.activePack.isBuiltInTrial ? "面试题库（试用包内置）" : "扩展题库") {
+                        NavigationLink {
+                            NowcoderView()
+                        } label: {
+                            LabeledContent {
+                                Text("\(study.availableInterviewQuestions.count.formatted()) 条")
+                            } label: {
+                                Label(study.activePack.isBuiltInTrial ? "牛客面经" : "全部扩展题", systemImage: "text.book.closed")
+                            }
+                        }
+                        Button {
+                            let questions = interviewCandidates.shuffled().prefix(5)
+                            round = PracticeRound(title: "扩展随机练习", questions: Array(questions))
+                        } label: {
+                            Label("随机抽取 · 5 题", systemImage: "shuffle")
+                        }
+                        .disabled(interviewCandidates.isEmpty)
+                    }
+                }
+
+                Section("专题题库") {
+                    if study.chapters.isEmpty {
+                        Button {
+                            showDocGenerator = true
+                        } label: {
+                            Label("导入学习资料，让端侧 AI 自动出题", systemImage: "doc.badge.plus")
+                        }
+                    } else {
+                        ForEach(study.chapters) { chapter in
+                            Button {
+                                round = PracticeRound(title: chapter.title, questions: chapter.questions.shuffled())
+                            } label: {
+                                LabeledContent {
+                                    Text("\(chapter.questions.count) 题")
+                                } label: {
+                                    Label(chapter.title, systemImage: chapter.icon)
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                            .disabled(chapter.questions.isEmpty)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("练习")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    PackSwitcherToolbarMenu(showCreatePack: $showCreatePack)
+                }
+            }
+            .sheet(item: $round) { round in
+                NavigationStack { PracticeRoundView(round: round) }
+            }
+            .sheet(isPresented: $showCreatePack) {
+                CreateStudyPackSheet()
+            }
+            .sheet(isPresented: $showDocGenerator) {
+                NavigationStack { DocumentQuizGeneratorView() }
+            }
+        }
+    }
+}
+
+struct PracticeRoundView: View {
+    private enum ReviewState {
+        case loading
+        case result(ReviewReply)
+        case failure(String)
+        case needsConfiguration
+    }
+
+    let round: PracticeRound
+    @EnvironmentObject private var study: StudyStore
+    @EnvironmentObject private var ai: ModelSetup
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @FocusState private var answerFocused: Bool
+    @StateObject private var dictation = AnswerDictation()
+    @State private var index = 0
+    @State private var roundMarks: [String: Bool] = [:]
+    @State private var deletedCount = 0
+    @State private var showDeleteConfirmation = false
+    @State private var revealed = false
+    @State private var draft = ""
+    @State private var review: ReviewState?
+    @State private var reviewJob: Task<Void, Never>?
+    @State private var followUps: [(question: String, reply: ReviewReply)] = []
+    @State private var followUpError: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if index < round.questions.count {
+                    questionView(round.questions[index])
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        IconTile(symbol: "checkmark.seal")
+                        Text("本轮完成").font(.title2.bold())
+                        Text("已掌握 \(roundMarks.values.filter { $0 }.count) 题")
+                        Text("待复习 \(roundMarks.values.filter { !$0 }.count) 题")
+                            .foregroundStyle(.secondary)
+                        let skipped = round.questions.count - roundMarks.count - deletedCount
+                        if skipped > 0 {
+                            Text("跳过 \(skipped) 题").foregroundStyle(.secondary)
+                        }
+                        if deletedCount > 0 {
+                            Text("已删除 \(deletedCount) 题").foregroundStyle(.secondary)
+                        }
+                    }
+                    .studyCard()
+                    Button(round.questions.first?.simulation == nil ? "返回题库" : "返回面试分析") {
+                        dismiss()
+                    }
+                    .buttonStyle(ActionButton())
+                }
+            }
+            .padding()
+        }
+        .id(index)
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color.studyBackground)
+        .navigationTitle(round.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+        }
+        .alert("删除这道题？", isPresented: $showDeleteConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { deleteCurrentQuestion() }
+        } message: {
+            Text("删除后将跳到下一题。你可以在「我的 → 已删除牛客题」恢复。")
+        }
+        .onDisappear {
+            dictation.cancel()
+            resetReview()
+        }
+        .onChange(of: draft) { _, _ in resetReview() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { dictation.cancel() }
+        }
+    }
+
+    @ViewBuilder
+    private func questionView(_ question: Question) -> some View {
+        Text("第 \(index + 1) 题 / 共 \(round.questions.count) 题")
+            .font(.subheadline).foregroundStyle(.secondary)
+        ProgressView(value: Double(index), total: Double(round.questions.count))
+        VStack(alignment: .leading, spacing: 10) {
+            if let interview = question.interview {
+                Text(interview.companies.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(Color.wechatInk)
+                Text(question.prompt).font(.title3.bold())
+                Text(question.focus).font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text(question.title).font(.title2.bold())
+                Text(question.prompt)
+            }
+        }
+        .studyCard()
+        if question.interview?.isStandalone != false {
+            answerComposer
+        }
+
+        questionActions(for: question)
+        reviewPanel(for: question)
+
+        if revealed {
+            referenceAnswer(for: question)
+        }
+    }
+
+    private func questionActions(for question: Question) -> some View {
+        let row = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(spacing: 8) {
+            if question.interview?.isStandalone != false {
+                row {
+                    reviewButton(for: question)
+                    mistakeButton(for: question)
+                }
+            }
+            row {
+                actionButtons(for: question)
+            }
+        }
+        .disabled(dictation.phase != .idle)
+    }
+
+    @ViewBuilder
+    private func actionButtons(for question: Question) -> some View {
+        if question.interview != nil {
+            Button("删除", role: .destructive) {
+                answerFocused = false
+                showDeleteConfirmation = true
+            }
+            .buttonStyle(PracticeActionStyle(.red))
+            .accessibilityLabel("删除本题")
+        }
+        Button(referenceTitle(for: question)) {
+            answerFocused = false
+            revealed.toggle()
+        }
+        .buttonStyle(PracticeActionStyle())
+        if revealed, question.interview?.isStandalone != false {
+            let mastered = question.simulation == nil ? study.isMastered(question) : roundMarks[question.id] == true
+            Button("模糊 · 3天") {
+                markQuality(question, quality: .hard)
+            }
+            .buttonStyle(PracticeActionStyle(.orange))
+            Button(mastered ? "已掌握 ✓" : "已掌握") {
+                markQuality(question, quality: .good)
+            }
+            .buttonStyle(PracticeActionStyle())
+            .disabled(mastered)
+        }
+        Button("下一题") { advance() }
+            .buttonStyle(PracticeActionStyle(.wechatInk))
+    }
+
+    private func mistakeButton(for question: Question) -> some View {
+        let pending = question.simulation == nil ? study.isPendingReview(question) : roundMarks[question.id] == false
+        return Button {
+            if pending {
+                if question.simulation == nil { study.removeFromReview(question) }
+                roundMarks.removeValue(forKey: question.id)
+            } else {
+                mark(question, mastered: false)
+            }
+        } label: {
+            Text(pending ? "移出待复习" : "加入待复习")
+        }
+        .buttonStyle(PracticeActionStyle(.red))
+    }
+
+    private func referenceTitle(for question: Question) -> String {
+        if revealed { return "收起解析" }
+        return question.interview?.isStandalone == false ? "查看原文" : "查看解析"
+    }
+
+    private func referenceAnswer(for question: Question) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let simulation = question.simulation {
+                Text("题目解读").font(.headline)
+                Text(simulation.interpretation).textSelection(.enabled)
+                Divider()
+            }
+            Text(question.interview?.isStandalone == false ? "原文说明" : "参考回答")
+                .font(.headline)
+            Text(question.answer).textSelection(.enabled)
+            if let simulation = question.simulation {
+                ForEach(simulation.followUps.indices, id: \.self) { index in
+                    let followUp = simulation.followUps[index]
+                    Divider()
+                    Text("追问 \(index + 1)").font(.headline)
+                    Text(followUp.prompt)
+                    DisclosureGroup("查看追问答案") {
+                        Text(followUp.answer)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 8)
+                    }
+                }
+            }
+            if !question.followUp.isEmpty {
+                Divider()
+                Text("可能追问").font(.headline)
+                Text(question.followUp)
+            }
+            if let interview = question.interview {
+                Divider()
+                Text("牛客原帖").font(.headline)
+                ForEach(interview.sources) { source in
+                    Link(source.title, destination: source.url)
+                }
+            }
+        }
+        .studyCard()
+    }
+
+    private var answerComposer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("输入或口述你的回答（可选）", text: $draft, axis: .vertical)
+                .lineLimit(3...7)
+                .focused($answerFocused)
+            Divider()
+            switch dictation.phase {
+            case .idle:
+                Button {
+                    answerFocused = false
+                    Task {
+                        await dictation.start { text in
+                            if !draft.isEmpty { draft += "\n" }
+                            draft += text
+                        }
+                    }
+                } label: {
+                    Label("语音作答", systemImage: "mic")
+                }
+            case .authorizing:
+                ProgressView("正在获取语音权限")
+            case .recording:
+                HStack {
+                    Button {
+                        dictation.finish()
+                    } label: {
+                        Label("结束录音", systemImage: "stop.circle.fill")
+                            .foregroundStyle(.red)
+                    }
+                    Spacer()
+                    Button("取消") { dictation.cancel() }
+                }
+            case .finishing:
+                ProgressView("正在完成转写")
+            }
+            if !dictation.transcript.isEmpty {
+                Text(dictation.transcript).foregroundStyle(.secondary)
+            }
+            if let error = dictation.error {
+                Text(error).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .studyCard()
+    }
+
+    private func reviewButton(for question: Question) -> some View {
+        let answer = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Button {
+            answerFocused = false
+            startReview(question, answer: answer)
+        } label: {
+            Label("AI 解析我的回答", systemImage: "sparkles")
+        }
+        .buttonStyle(PracticeActionStyle(.wechat, prominent: true))
+        .disabled(answer.isEmpty || reviewJob != nil)
+    }
+
+    @ViewBuilder
+    private func reviewPanel(for question: Question) -> some View {
+        if let review {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("AI 作答解析")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                switch review {
+                case .loading:
+                    ProgressView("正在解析…")
+                case .result(let reply):
+                    Text(reply.answer).textSelection(.enabled)
+                    followUpThread(for: question, first: reply.followUp)
+                case .failure(let message):
+                    Label(message, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
+                case .needsConfiguration:
+                    Text("安装端侧模型后即可解析作答。")
+                        .foregroundStyle(.secondary)
+                    NavigationLink("端侧模型") { ModelSetupView() }
+                }
+            }
+            .studyCard()
+        }
+    }
+
+    private func followUpThread(for question: Question, first: String) -> some View {
+        let next = followUps.last?.reply.followUp ?? first
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(followUps.indices, id: \.self) { index in
+                Divider()
+                Text("追问 \(index + 1)").font(.headline)
+                Text(followUps[index].question)
+                Text("参考答案").font(.subheadline.weight(.semibold))
+                Text(followUps[index].reply.answer).textSelection(.enabled)
+            }
+
+            Divider()
+            Text("追问 \(followUps.count + 1)").font(.headline)
+            Text(next)
+            if let followUpError {
+                Label(followUpError, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+            }
+            if reviewJob != nil {
+                ProgressView("正在生成追问答案…")
+            } else {
+                Button(followUpError == nil ? "查看答案" : "重试生成答案") {
+                    answerFollowUp(next, for: question)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private func answerFollowUp(_ prompt: String, for question: Question) {
+        guard reviewJob == nil else { return }
+        guard let model = ai.model else {
+            followUpError = "请先安装端侧模型。"
+            return
+        }
+
+        followUpError = nil
+        let request = CoachRequest.answerFollowUp(
+            original: question.prompt,
+            candidateAnswer: draft,
+            question: prompt,
+            previous: followUps.map { ($0.question, $0.reply.answer) }
+        )
+        reviewJob = Task {
+            do {
+                let reply = try ReviewReply.parse(await model.generate(request))
+                guard !Task.isCancelled else { return }
+                guard reply.followUp != prompt, !followUps.contains(where: { $0.question == reply.followUp }) else {
+                    throw CoachError.followUpFormat
+                }
+                followUps.append((prompt, reply))
+            } catch {
+                guard !Task.isCancelled else { return }
+                followUpError = error.localizedDescription
+            }
+            reviewJob = nil
+        }
+    }
+
+    private func startReview(_ question: Question, answer: String) {
+        guard reviewJob == nil else { return }
+        guard let model = ai.model else {
+            review = .needsConfiguration
+            return
+        }
+
+        let request = CoachRequest.review(
+            question: question.prompt,
+            answer: answer,
+            reference: question.answer,
+            subject: study.activePack.title,
+            mode: study.activePack.mode
+        )
+        resetReview()
+        review = .loading
+        reviewJob = Task {
+            do {
+                let output = try ReviewReply.parse(await model.generate(request))
+                guard !Task.isCancelled else { return }
+                review = .result(output)
+            } catch {
+                guard !Task.isCancelled else { return }
+                review = .failure(error.localizedDescription)
+            }
+            reviewJob = nil
+        }
+    }
+
+    private func resetReview() {
+        reviewJob?.cancel()
+        reviewJob = nil
+        review = nil
+        followUps = []
+        followUpError = nil
+    }
+
+    private func mark(_ question: Question, mastered: Bool) {
+        markQuality(question, quality: mastered ? .good : .again)
+    }
+
+    private func markQuality(_ question: Question, quality: ReviewQuality) {
+        answerFocused = false
+        if question.simulation == nil { study.recordReview(question, quality: quality) }
+        roundMarks[question.id] = quality.isMastered
+    }
+
+    private func deleteCurrentQuestion() {
+        guard round.questions.indices.contains(index) else { return }
+        let question = round.questions[index]
+        guard question.interview != nil else { return }
+        study.deleteInterviewQuestion(question)
+        roundMarks.removeValue(forKey: question.id)
+        deletedCount += 1
+        advance()
+    }
+
+    private func advance() {
+        answerFocused = false
+        resetReview()
+        dictation.cancel()
+        draft = ""
+        revealed = false
+        index += 1
+    }
+}
+
+private struct PracticeActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    let tint: Color?
+    let prominent: Bool
+
+    init(_ tint: Color? = nil, prominent: Bool = false) {
+        self.tint = tint
+        self.prominent = prominent
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(isEnabled ? (prominent ? Color.black.opacity(0.82) : tint ?? .primary) : .secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(fill, in: RoundedRectangle(cornerRadius: 10))
+            .opacity(configuration.isPressed ? 0.72 : 1)
+    }
+
+    private var fill: Color {
+        guard isEnabled, let tint else { return .studyCard }
+        return prominent ? tint : tint.opacity(0.12)
+    }
+}
