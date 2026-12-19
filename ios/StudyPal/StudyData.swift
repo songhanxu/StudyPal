@@ -81,6 +81,17 @@ struct StudyProgress: Codable {
     }
 }
 
+enum BackgroundGenerationState: Equatable {
+    case running(title: String, detail: String)
+    case succeeded(title: String, detail: String)
+    case failed(title: String, message: String)
+
+    var isRunning: Bool {
+        if case .running = self { return true }
+        return false
+    }
+}
+
 @MainActor
 final class StudyStore: ObservableObject {
     private let builtInChapters: [Chapter]
@@ -97,6 +108,11 @@ final class StudyStore: ObservableObject {
     @Published private(set) var activePackID: String = StudyPack.builtInAgentTrialID
     @Published private(set) var progress: StudyProgress = StudyProgress()
     @Published private(set) var documents: [StudyDocument] = []
+    @Published private(set) var courseGenerationByPack: [String: BackgroundGenerationState] = [:]
+    @Published private(set) var quizGenerationByPack: [String: BackgroundGenerationState] = [:]
+    @Published private(set) var latestGeneratedQuizChapterByPack: [String: Chapter] = [:]
+    private var courseGenerationTasks: [String: Task<Void, Never>] = [:]
+    private var quizGenerationTasks: [String: Task<Void, Never>] = [:]
     private var interviewByID: [String: Question] = [:]
 
     init(chapters: [Chapter],
@@ -119,6 +135,9 @@ final class StudyStore: ObservableObject {
         let userChanged = userID != currentUserID
         currentUserID = userID
         sessionToken = token
+        if userChanged {
+            cancelAllBackgroundGenerations()
+        }
         guard let userID, !userID.isEmpty else {
             packs = []
             documents = []
@@ -650,6 +669,175 @@ final class StudyStore: ObservableObject {
         loadPacks(for: userID)
         reloadActivePackState()
         return chapter
+    }
+
+    // MARK: - Background AI Course & Quiz Generation
+
+    var activeCourseGeneration: BackgroundGenerationState? {
+        courseGenerationByPack[activePack.id]
+    }
+
+    var activeQuizGeneration: BackgroundGenerationState? {
+        quizGenerationByPack[activePack.id]
+    }
+
+    var latestGeneratedQuizChapter: Chapter? {
+        latestGeneratedQuizChapterByPack[activePack.id]
+    }
+
+    func dismissCourseGenerationStatus(for packID: String? = nil) {
+        let key = packID ?? activePack.id
+        if courseGenerationByPack[key]?.isRunning != true {
+            courseGenerationByPack.removeValue(forKey: key)
+        }
+    }
+
+    func dismissQuizGenerationStatus(for packID: String? = nil) {
+        let key = packID ?? activePack.id
+        if quizGenerationByPack[key]?.isRunning != true {
+            quizGenerationByPack.removeValue(forKey: key)
+            latestGeneratedQuizChapterByPack.removeValue(forKey: key)
+        }
+    }
+
+    private func cancelAllBackgroundGenerations() {
+        for task in courseGenerationTasks.values { task.cancel() }
+        for task in quizGenerationTasks.values { task.cancel() }
+        courseGenerationTasks.removeAll()
+        quizGenerationTasks.removeAll()
+        courseGenerationByPack.removeAll()
+        quizGenerationByPack.removeAll()
+        latestGeneratedQuizChapterByPack.removeAll()
+    }
+
+    func startCourseGeneration(
+        for packID: String? = nil,
+        subject: String,
+        goal: String,
+        mode: StudyMode,
+        lessonCount: Int,
+        minutesPerLesson: Int,
+        difficulty: CourseDifficulty,
+        extraNote: String = "",
+        using ai: ModelSetup
+    ) {
+        let targetID = packID ?? activePack.id
+        guard courseGenerationByPack[targetID]?.isRunning != true else { return }
+
+        guard ai.isReady else {
+            courseGenerationByPack[targetID] = .failed(
+                title: "课程生成未启动",
+                message: ai.setupHint
+            )
+            return
+        }
+
+        let ownerAtStart = currentUserID
+        courseGenerationByPack[targetID] = .running(
+            title: "正在生成 \(lessonCount) 节课程与配套练习…",
+            detail: "「\(subject)」· \(difficulty.rawValue) · 约 \(minutesPerLesson) 分钟/课，可自由浏览其他页面，完成后自动更新。"
+        )
+
+        let req = CoachRequest.generateCoursePlan(
+            subject: subject,
+            goal: goal,
+            mode: mode,
+            lessonCount: lessonCount,
+            minutesPerLesson: minutesPerLesson,
+            difficulty: difficulty,
+            extraNote: extraNote
+        )
+
+        courseGenerationTasks[targetID]?.cancel()
+        courseGenerationTasks[targetID] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.courseGenerationTasks.removeValue(forKey: targetID) }
+            do {
+                let raw = try await ai.generate(req)
+                try Task.checkCancellation()
+                let plan = try GeneratedCoursePlan.parse(raw)
+                guard self.currentUserID == ownerAtStart else { return }
+                self.saveGeneratedCoursePlan(plan, into: targetID)
+                let qCount = plan.lessons.reduce(0) { $0 + ($1.questions?.count ?? 0) }
+                self.courseGenerationByPack[targetID] = .succeeded(
+                    title: "课程已生成：\(plan.trackTitle)",
+                    detail: "已新增 \(plan.lessons.count) 节课程与 \(qCount) 道配套练习，点击下方章节即可开始学习。"
+                )
+            } catch is CancellationError {
+                self.courseGenerationByPack.removeValue(forKey: targetID)
+            } catch {
+                guard self.currentUserID == ownerAtStart else { return }
+                self.courseGenerationByPack[targetID] = .failed(
+                    title: "课程生成失败",
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    func startTopicQuizGeneration(
+        for packID: String? = nil,
+        subject: String,
+        focusTopic: String,
+        mode: StudyMode,
+        count: Int,
+        difficulty: CourseDifficulty,
+        using ai: ModelSetup
+    ) {
+        let targetID = packID ?? activePack.id
+        guard quizGenerationByPack[targetID]?.isRunning != true else { return }
+
+        guard ai.isReady else {
+            quizGenerationByPack[targetID] = .failed(
+                title: "专项练习生成未启动",
+                message: ai.setupHint
+            )
+            return
+        }
+
+        let ownerAtStart = currentUserID
+        let focusDesc = focusTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+        quizGenerationByPack[targetID] = .running(
+            title: "正在定制 \(count) 道专项练习…",
+            detail: focusDesc.isEmpty
+                ? "围绕「\(subject)」生成中，可自由切换页面，完成后自动更新。"
+                : "围绕「\(subject) · \(focusDesc)」生成中，完成后自动更新。"
+        )
+
+        let req = CoachRequest.topicQuiz(
+            subject: subject,
+            focusTopic: focusTopic,
+            mode: mode,
+            count: count,
+            difficulty: difficulty
+        )
+
+        quizGenerationTasks[targetID]?.cancel()
+        quizGenerationTasks[targetID] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.quizGenerationTasks.removeValue(forKey: targetID) }
+            do {
+                let raw = try await ai.generate(req)
+                try Task.checkCancellation()
+                let quiz = try GeneratedTopicQuiz.parse(raw)
+                guard self.currentUserID == ownerAtStart else { return }
+                if let chapter = self.saveGeneratedTopicQuiz(quiz) {
+                    self.latestGeneratedQuizChapterByPack[targetID] = chapter
+                    self.quizGenerationByPack[targetID] = .succeeded(
+                        title: "专项练习已就绪：\(chapter.title)",
+                        detail: "已生成 \(chapter.questions.count) 道题并加入题库。"
+                    )
+                }
+            } catch is CancellationError {
+                self.quizGenerationByPack.removeValue(forKey: targetID)
+            } catch {
+                guard self.currentUserID == ownerAtStart else { return }
+                self.quizGenerationByPack[targetID] = .failed(
+                    title: "专项练习生成失败",
+                    message: error.localizedDescription
+                )
+            }
+        }
     }
 
     // MARK: - Active Pack Computed Properties (Backward-Compatible API)

@@ -54,9 +54,6 @@ struct CreateStudyPackSheet: View {
     @State private var lessonCount = 5
     @State private var minutesPerLesson = 15
     @State private var difficulty: CourseDifficulty = .beginner
-    @State private var isGenerating = false
-    @State private var genError: String?
-    @State private var createdPackID: String?
 
     private let iconChoices = [
         "book.closed.fill", "graduationcap.fill", "cpu", "function",
@@ -71,9 +68,7 @@ struct CreateStudyPackSheet: View {
             Form {
                 Section("学习主题") {
                     TextField("例如：英语口语练习、操作系统、PMP 备考", text: $title)
-                        .disabled(isGenerating)
                     TextField("学习目标或补充说明（可选，例如：日常旅行交流）", text: $subtitle)
-                        .disabled(isGenerating)
                 }
                 Section {
                     Picker("学习场景", selection: $mode) {
@@ -81,7 +76,6 @@ struct CreateStudyPackSheet: View {
                             Text(item.displayName).tag(item)
                         }
                     }
-                    .disabled(isGenerating)
                     .onChange(of: mode) { _, newValue in
                         selectedIcon = newValue.defaultIcon
                     }
@@ -90,7 +84,6 @@ struct CreateStudyPackSheet: View {
                 }
                 Section {
                     Toggle("创建时由 AI 自动生成课程与练习", isOn: $autoGenerateCourse)
-                        .disabled(isGenerating)
                     if autoGenerateCourse {
                         Picker("课程节数", selection: $lessonCount) {
                             ForEach(lessonOptions, id: \.self) { count in
@@ -98,7 +91,6 @@ struct CreateStudyPackSheet: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .disabled(isGenerating)
 
                         Picker("单课时长", selection: $minutesPerLesson) {
                             ForEach(minuteOptions, id: \.self) { mins in
@@ -106,22 +98,20 @@ struct CreateStudyPackSheet: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .disabled(isGenerating)
 
                         Picker("当前基础", selection: $difficulty) {
                             ForEach(CourseDifficulty.allCases) { level in
                                 Text(level.rawValue).tag(level)
                             }
                         }
-                        .disabled(isGenerating)
                     }
                 } header: {
                     Text("AI 课程规划")
                 } footer: {
                     if autoGenerateCourse {
-                        Text("AI 将根据你的主题、课时与时长自动生成完整课程大纲、每课精讲内容和配套练习；后续仍可随时导入个人资料补充。当前引擎：\(ai.activeEngineTitle)。")
+                        Text("点击后将立刻返回主页并在后台生成课程与练习，完成后自动更新。当前引擎：\(ai.activeEngineTitle)。")
                     } else {
-                        Text("将先创建一个空白空间，进入后可随时让 AI 生成课程或导入个人资料。")
+                        Text("将先创建一个空白空间，进入后可随时让 AI 生成课程。")
                     }
                 }
                 Section("图标") {
@@ -140,38 +130,19 @@ struct CreateStudyPackSheet: View {
                                     )
                             }
                             .buttonStyle(.plain)
-                            .disabled(isGenerating)
                         }
                     }
                     .padding(.vertical, 4)
                 }
 
-                if let genError {
-                    Section("提示") {
-                        Text(genError).font(.footnote).foregroundStyle(.red)
-                        if createdPackID != nil {
-                            Button("先进入该学习空间") { dismiss() }
-                        }
-                    }
-                }
-
                 Section {
-                    Button {
+                    Button(autoGenerateCourse ? "创建并开始后台生成课程" : "创建并切换到该空间") {
                         createAndOptionallyGenerate()
-                    } label: {
-                        if isGenerating {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text("AI 正在生成 \(lessonCount) 节课程与练习…")
-                            }
-                        } else {
-                            Text(autoGenerateCourse ? "创建并由 AI 生成课程" : "创建并切换到该空间")
-                        }
                     }
                     .buttonStyle(ActionButton())
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isGenerating)
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .navigationTitle("新建学习空间")
@@ -179,7 +150,6 @@ struct CreateStudyPackSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
-                        .disabled(isGenerating)
                 }
             }
         }
@@ -188,53 +158,22 @@ struct CreateStudyPackSheet: View {
     private func createAndOptionallyGenerate() {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty else { return }
-        genError = nil
-
-        let targetPackID: String
-        if let existing = createdPackID {
-            targetPackID = existing
-        } else if let created = study.createPack(title: cleanTitle, subtitle: subtitle, mode: mode, icon: selectedIcon) {
-            targetPackID = created.id
-            createdPackID = created.id
-        } else {
+        guard let created = study.createPack(title: cleanTitle, subtitle: subtitle, mode: mode, icon: selectedIcon) else {
             return
         }
-
-        guard autoGenerateCourse else {
-            dismiss()
-            return
+        if autoGenerateCourse {
+            study.startCourseGeneration(
+                for: created.id,
+                subject: cleanTitle,
+                goal: subtitle,
+                mode: mode,
+                lessonCount: lessonCount,
+                minutesPerLesson: minutesPerLesson,
+                difficulty: difficulty,
+                using: ai
+            )
         }
-
-        guard ai.isReady else {
-            genError = "空间已创建，但当前 AI 引擎不可用（\(ai.setupHint)）。你可以先进入空间，配置好模型后一键生成课程。"
-            return
-        }
-
-        isGenerating = true
-        let req = CoachRequest.generateCoursePlan(
-            subject: cleanTitle,
-            goal: subtitle,
-            mode: mode,
-            lessonCount: lessonCount,
-            minutesPerLesson: minutesPerLesson,
-            difficulty: difficulty
-        )
-        Task {
-            do {
-                let raw = try await ai.generate(req)
-                let plan = try GeneratedCoursePlan.parse(raw)
-                await MainActor.run {
-                    study.saveGeneratedCoursePlan(plan, into: targetPackID)
-                    isGenerating = false
-                    dismiss()
-                }
-            } catch {
-                await MainActor.run {
-                    genError = "空间已创建，但自动生成课程失败：\(error.localizedDescription)"
-                    isGenerating = false
-                }
-            }
-        }
+        dismiss()
     }
 }
 
@@ -249,11 +188,13 @@ struct CourseGeneratorSheet: View {
     @State private var minutesPerLesson = 15
     @State private var difficulty: CourseDifficulty = .beginner
     @State private var extraNote = ""
-    @State private var isGenerating = false
-    @State private var genError: String?
 
     private let lessonOptions = [3, 5, 7]
     private let minuteOptions = [10, 15, 30]
+
+    private var isAlreadyRunning: Bool {
+        study.activeCourseGeneration?.isRunning == true
+    }
 
     var body: some View {
         NavigationStack {
@@ -271,7 +212,6 @@ struct CourseGeneratorSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .disabled(isGenerating)
 
                     Picker("单课时长", selection: $minutesPerLesson) {
                         ForEach(minuteOptions, id: \.self) { mins in
@@ -279,48 +219,39 @@ struct CourseGeneratorSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .disabled(isGenerating)
 
                     Picker("当前基础", selection: $difficulty) {
                         ForEach(CourseDifficulty.allCases) { level in
                             Text(level.rawValue).tag(level)
                         }
                     }
-                    .disabled(isGenerating)
 
                     TextField("补充侧重点（可选，例如：旅行点餐与酒店沟通）", text: $extraNote, axis: .vertical)
                         .lineLimit(2...4)
-                        .disabled(isGenerating)
                 } header: {
                     Text("定制课时与难度")
                 } footer: {
-                    Text(ai.privacyNotice)
-                }
-
-                if let genError {
-                    Section("提示") {
-                        Text(genError).font(.footnote).foregroundStyle(.red)
-                        NavigationLink("AI 模型设置") { ModelSetupView() }
-                    }
+                    Text("点击后将立刻返回主页并在后台生成，完成后课程会自动刷新显示。\(ai.privacyNotice)")
                 }
 
                 Section {
-                    Button {
-                        generate()
-                    } label: {
-                        if isGenerating {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text("AI 正在编写 \(lessonCount) 节课程与配套练习…")
-                            }
-                        } else {
-                            Text("立即生成 \(lessonCount) 节课程")
-                        }
+                    Button(isAlreadyRunning ? "当前空间正在后台生成课程…" : "开始生成 \(lessonCount) 节课程") {
+                        study.startCourseGeneration(
+                            subject: study.activePack.title,
+                            goal: study.activePack.subtitle,
+                            mode: study.activePack.mode,
+                            lessonCount: lessonCount,
+                            minutesPerLesson: minutesPerLesson,
+                            difficulty: difficulty,
+                            extraNote: extraNote,
+                            using: ai
+                        )
+                        dismiss()
                     }
                     .buttonStyle(ActionButton())
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                    .disabled(isGenerating)
+                    .disabled(isAlreadyRunning)
                 }
             }
             .navigationTitle("AI 自动生成课程")
@@ -328,41 +259,6 @@ struct CourseGeneratorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
-                        .disabled(isGenerating)
-                }
-            }
-        }
-    }
-
-    private func generate() {
-        guard ai.isReady else {
-            genError = ai.setupHint
-            return
-        }
-        isGenerating = true
-        genError = nil
-        let req = CoachRequest.generateCoursePlan(
-            subject: study.activePack.title,
-            goal: study.activePack.subtitle,
-            mode: study.activePack.mode,
-            lessonCount: lessonCount,
-            minutesPerLesson: minutesPerLesson,
-            difficulty: difficulty,
-            extraNote: extraNote
-        )
-        Task {
-            do {
-                let raw = try await ai.generate(req)
-                let plan = try GeneratedCoursePlan.parse(raw)
-                await MainActor.run {
-                    study.saveGeneratedCoursePlan(plan)
-                    isGenerating = false
-                    dismiss()
-                }
-            } catch {
-                await MainActor.run {
-                    genError = error.localizedDescription
-                    isGenerating = false
                 }
             }
         }
@@ -380,11 +276,12 @@ struct TopicQuizGeneratorSheet: View {
     @State private var focusTopic = ""
     @State private var count = 5
     @State private var difficulty: CourseDifficulty = .intermediate
-    @State private var isGenerating = false
-    @State private var genError: String?
-    @State private var createdChapter: Chapter?
 
     private let countOptions = [3, 5, 8]
+
+    private var isAlreadyRunning: Bool {
+        study.activeQuizGeneration?.isRunning == true
+    }
 
     var body: some View {
         NavigationStack {
@@ -392,67 +289,37 @@ struct TopicQuizGeneratorSheet: View {
                 Section("专项练习配置") {
                     LabeledContent("当前空间", value: study.activePack.title)
                     TextField(study.activePack.mode.quizFocusPlaceholder, text: $focusTopic)
-                        .disabled(isGenerating)
                     Picker("题目数量", selection: $count) {
                         ForEach(countOptions, id: \.self) { n in
                             Text("\(n) 题").tag(n)
                         }
                     }
                     .pickerStyle(.segmented)
-                    .disabled(isGenerating)
                     Picker("难度", selection: $difficulty) {
                         ForEach(CourseDifficulty.allCases) { level in
                             Text(level.rawValue).tag(level)
                         }
                     }
-                    .disabled(isGenerating)
                 }
 
                 Section {
-                    Button {
-                        generate()
-                    } label: {
-                        if isGenerating {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text("AI 正在定制 \(count) 道专项练习…")
-                            }
-                        } else {
-                            Text("AI 生成专项练习（\(ai.mode.shortLabel)）")
-                        }
+                    Button(isAlreadyRunning ? "正在后台生成专项练习…" : "开始后台生成（\(count) 题）") {
+                        study.startTopicQuizGeneration(
+                            subject: study.activePack.title,
+                            focusTopic: focusTopic,
+                            mode: study.activePack.mode,
+                            count: count,
+                            difficulty: difficulty,
+                            using: ai
+                        )
+                        dismiss()
                     }
                     .buttonStyle(ActionButton())
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                    .disabled(isGenerating)
+                    .disabled(isAlreadyRunning)
                 } footer: {
-                    Text(ai.privacyNotice)
-                }
-
-                if let genError {
-                    Section("提示") {
-                        Text(genError).font(.footnote).foregroundStyle(.red)
-                        NavigationLink("AI 模型设置") { ModelSetupView() }
-                    }
-                }
-
-                if let chapter = createdChapter {
-                    Section("已生成并加入练习库") {
-                        Text(chapter.title).font(.headline)
-                        Text(chapter.summary).font(.subheadline).foregroundStyle(.secondary)
-                        if let onStartRound {
-                            Button("立刻开始练习（\(chapter.questions.count) 题）") {
-                                let round = PracticeRound(title: chapter.title, questions: chapter.questions)
-                                dismiss()
-                                onStartRound(round)
-                            }
-                            .buttonStyle(ActionButton())
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                        } else {
-                            Button("完成并返回") { dismiss() }
-                        }
-                    }
+                    Text("点击后将立刻返回练习页并在后台生成，完成后会自动出现在练习列表中。\(ai.privacyNotice)")
                 }
             }
             .navigationTitle("AI 生成专项练习")
@@ -460,39 +327,6 @@ struct TopicQuizGeneratorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
-                        .disabled(isGenerating)
-                }
-            }
-        }
-    }
-
-    private func generate() {
-        guard ai.isReady else {
-            genError = ai.setupHint
-            return
-        }
-        isGenerating = true
-        genError = nil
-        createdChapter = nil
-        let req = CoachRequest.topicQuiz(
-            subject: study.activePack.title,
-            focusTopic: focusTopic,
-            mode: study.activePack.mode,
-            count: count,
-            difficulty: difficulty
-        )
-        Task {
-            do {
-                let raw = try await ai.generate(req)
-                let quiz = try GeneratedTopicQuiz.parse(raw)
-                await MainActor.run {
-                    createdChapter = study.saveGeneratedTopicQuiz(quiz)
-                    isGenerating = false
-                }
-            } catch {
-                await MainActor.run {
-                    genError = error.localizedDescription
-                    isGenerating = false
                 }
             }
         }

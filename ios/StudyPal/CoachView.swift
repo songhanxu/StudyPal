@@ -45,6 +45,34 @@ struct CoachView: View {
                     Text(ai.privacyNotice)
                 }
 
+                if let status = study.activeCourseGeneration, status.isRunning {
+                    Section("后台任务") {
+                        if case .running(let title, let detail) = status {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(title).font(.headline)
+                                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                } else if let status = study.activeQuizGeneration, status.isRunning {
+                    Section("后台任务") {
+                        if case .running(let title, let detail) = status {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(title).font(.headline)
+                                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+
                 Section {
                     NavigationLink {
                         CoachChatView()

@@ -20,8 +20,13 @@ struct LearnView: View {
                     if study.activePack.isBuiltInTrial {
                         trialBanner
                     }
+                    if let status = study.activeCourseGeneration {
+                        courseGenerationStatusCard(status)
+                    }
                     if study.courseTracks.isEmpty {
-                        emptyCourseCard
+                        if study.activeCourseGeneration?.isRunning != true {
+                            emptyCourseCard
+                        }
                     } else {
                         ForEach(study.courseTracks) { track in
                             VStack(alignment: .leading, spacing: 10) {
@@ -86,26 +91,88 @@ struct LearnView: View {
         .background(Color.wechat.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    @ViewBuilder
+    private func courseGenerationStatusCard(_ status: BackgroundGenerationState) -> some View {
+        switch status {
+        case .running(let title, let detail):
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(title).font(.headline)
+                }
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .studyCard()
+
+        case .succeeded(let title, let detail):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
+                    Label(title, systemImage: "checkmark.circle.fill")
+                        .font(.headline)
+                        .foregroundStyle(Color.wechatInk)
+                    Spacer()
+                    Button {
+                        study.dismissCourseGenerationStatus()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .studyCard()
+
+        case .failed(let title, let message):
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    Label(title, systemImage: "exclamationmark.circle.fill")
+                        .font(.headline)
+                        .foregroundStyle(.red)
+                    Spacer()
+                    Button {
+                        study.dismissCourseGenerationStatus()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button("重新生成") {
+                        study.dismissCourseGenerationStatus()
+                        showCourseGenerator = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.wechat)
+                    NavigationLink("AI 模型设置") { ModelSetupView() }
+                        .font(.subheadline)
+                }
+            }
+            .studyCard()
+        }
+    }
+
     private var emptyCourseCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             IconTile(symbol: "sparkles")
             Text("开始定制「\(study.activePack.title)」课程").font(.headline)
-            Text("选择想学的课时数、单课时长与当前水平，AI 自动为你规划完整课程和配套练习；也可以导入个人资料作为补充。")
+            Text("选择想学的课时数、单课时长与当前水平，AI 自动为你规划完整课程和配套练习。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button("AI 按课时自动生成课程") {
                 showCourseGenerator = true
             }
             .buttonStyle(ActionButton())
-            Button {
-                showDocGenerator = true
-            } label: {
-                Label("或导入个人资料（PDF / DOCX / TXT）", systemImage: "doc.badge.plus")
-                    .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-            }
-            .buttonStyle(.bordered)
         }
         .studyCard()
     }

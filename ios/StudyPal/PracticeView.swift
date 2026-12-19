@@ -18,6 +18,74 @@ struct PracticeView: View {
         let dueQuestions = study.dueReviewQuestions
         NavigationStack {
             List {
+                if let status = study.activeQuizGeneration {
+                    Section("生成进度") {
+                        switch status {
+                        case .running(let title, let detail):
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(title).font(.headline)
+                                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 4)
+
+                        case .succeeded(let title, let detail):
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Label(title, systemImage: "checkmark.circle.fill")
+                                        .font(.headline)
+                                        .foregroundStyle(Color.wechatInk)
+                                    Spacer()
+                                    Button {
+                                        study.dismissQuizGenerationStatus()
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Text(detail).font(.caption).foregroundStyle(.secondary)
+                                if let latest = study.latestGeneratedQuizChapter {
+                                    Button("立刻开始练习（\(latest.questions.count) 题）") {
+                                        round = PracticeRound(title: latest.title, questions: latest.questions)
+                                        study.dismissQuizGenerationStatus()
+                                    }
+                                    .buttonStyle(ActionButton())
+                                }
+                            }
+                            .padding(.vertical, 4)
+
+                        case .failed(let title, let message):
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Label(title, systemImage: "exclamationmark.circle.fill")
+                                        .font(.headline)
+                                        .foregroundStyle(.red)
+                                    Spacer()
+                                    Button {
+                                        study.dismissQuizGenerationStatus()
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Text(message).font(.caption).foregroundStyle(.secondary)
+                                Button("重新生成") {
+                                    study.dismissQuizGenerationStatus()
+                                    showTopicQuizGenerator = true
+                                }
+                                .font(.subheadline)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+
                 Section {
                     Button {
                         showTopicQuizGenerator = true
