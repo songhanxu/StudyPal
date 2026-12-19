@@ -68,9 +68,19 @@ export function openDatabase(dbPath = process.env.DB_FILE || path.resolve('data/
       FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      user_id TEXT NOT NULL,
+      usage_date TEXT NOT NULL,
+      request_count INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, usage_date),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_packs_owner ON study_packs(owner_id);
     CREATE INDEX IF NOT EXISTS idx_docs_owner_pack ON study_documents(owner_id, pack_id);
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_date ON ai_usage(usage_date);
   `);
 
   return db;

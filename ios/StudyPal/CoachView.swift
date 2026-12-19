@@ -12,12 +12,35 @@ struct CoachView: View {
     var body: some View {
         NavigationStack {
             List {
-                if ai.model == nil {
-                    Section {
-                        NavigationLink("安装端侧模型") { ModelSetupView() }
-                    } footer: {
-                        Text("安装端侧模型后即可完全离线使用 AI 教练。课程和题库无需模型即可离线学习。")
+                Section {
+                    NavigationLink {
+                        ModelSetupView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: ai.mode.symbol)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(ai.activeEngineTitle)
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                    Text(ai.mode.title)
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.wechat.opacity(0.16), in: Capsule())
+                                        .foregroundStyle(Color.wechatInk)
+                                }
+                                Text(ai.activeEngineSubtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
                     }
+                } header: {
+                    Text("当前 AI 引擎")
+                } footer: {
+                    Text(ai.privacyNotice)
                 }
 
                 Section {
@@ -166,11 +189,11 @@ private struct CoachInputView: View {
                     }
                     inputError = nil
                     if interview {
-                        guard let model = ai.model else {
-                            inputError = "请安装端侧模型。"
+                        guard ai.isReady else {
+                            inputError = ai.setupHint
                             return
                         }
-                        generation.start(next, using: model)
+                        generation.start(next, using: ai)
                         dismiss()
                     } else {
                         request = next
@@ -181,8 +204,8 @@ private struct CoachInputView: View {
                 if interview && generation.isRunning {
                     Button("返回 AI 教练查看进度") { dismiss() }
                 }
-                if interview && ai.model == nil {
-                    NavigationLink("端侧模型") { ModelSetupView() }
+                if interview && !ai.isReady {
+                    NavigationLink("AI 模型设置") { ModelSetupView() }
                 }
                 if let inputError {
                     Text(inputError).font(.footnote).foregroundStyle(.red)
@@ -191,9 +214,7 @@ private struct CoachInputView: View {
                     Text(saveError).font(.footnote).foregroundStyle(.red)
                 }
             } footer: {
-                if interview, ai.model != nil {
-                    Text("简历和岗位描述会在这台 iPhone 上处理。")
-                }
+                Text(ai.privacyNotice)
             }
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: ResumeDocument.allowedTypes, onCompletion: importDocument)
@@ -273,17 +294,26 @@ struct CoachResultView: View {
                     ShareLink(item: output) { Label("分享结果", systemImage: "square.and.arrow.up") }
                 } else if job != nil {
                     ProgressView("正在生成…").studyCard()
-                } else if let model = ai.model {
+                } else if ai.isReady {
                     if let error {
                         Label(error, systemImage: "exclamationmark.circle")
                             .foregroundStyle(.red)
                             .studyCard()
                     }
-                    Button(error == nil ? "在设备上生成" : "重试") { generate(model) }
+                    Button(error == nil ? ai.generateButtonLabel : "重试") { generate() }
                         .buttonStyle(ActionButton())
+                    Text(ai.privacyNotice)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
                 } else {
-                    NavigationLink("安装端侧模型") { ModelSetupView() }
-                        .studyCard()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(ai.setupHint)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        NavigationLink("前往 AI 模型设置") { ModelSetupView() }
+                    }
+                    .studyCard()
                 }
             }
             .padding()
@@ -297,12 +327,12 @@ struct CoachResultView: View {
         .onDisappear { job?.cancel() }
     }
 
-    private func generate(_ model: LocalModel) {
+    private func generate() {
         error = nil
         job = Task {
             defer { job = nil }
             do {
-                output = try await model.generate(request)
+                output = try await ai.generate(request)
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
@@ -312,27 +342,171 @@ struct CoachResultView: View {
 
 struct ModelSetupView: View {
     @EnvironmentObject private var ai: ModelSetup
+    @EnvironmentObject private var auth: AuthManager
     @State private var showingFilePicker = false
+    @State private var customSavedNotice = false
 
     var body: some View {
         Form {
             Section {
-                LabeledContent("模型", value: ModelSetup.modelName)
-                if ai.model != nil {
-                    Label("已安装，可离线运行", systemImage: "checkmark.circle")
-                } else {
-                    modelActions
+                Picker("AI 引擎模式", selection: $ai.mode) {
+                    ForEach(AIProviderMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
                 }
-                if let error = ai.error {
-                    Text(error).foregroundStyle(.red)
-                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("选择 AI 模型来源")
             } footer: {
-                Text("模型文件约 1.12 GB。安装后，AI 教练直接在这台 iPhone 上处理简历、作答和其他输入。")
+                Text(ai.privacyNotice)
+            }
+
+            switch ai.mode {
+            case .official:
+                officialSection
+            case .custom:
+                customSection
+            case .local:
+                localSection
             }
         }
-        .navigationTitle("端侧模型")
+        .navigationTitle("AI 模型设置")
+        .onAppear {
+            if ai.mode == .official {
+                Task { await ai.refreshOfficialStatus() }
+            }
+        }
         .fileImporter(isPresented: $showingFilePicker, allowedContentTypes: [ModelSetup.fileType],
                       onCompletion: ai.importFile)
+    }
+
+    @ViewBuilder
+    private var officialSection: some View {
+        Section {
+            if let status = ai.officialStatus {
+                LabeledContent("服务状态", value: status.available ? "可用" : "暂未开启")
+                LabeledContent("当前模型", value: status.modelName)
+                LabeledContent("今日剩余额度", value: "\(status.remainingToday) / \(status.dailyLimit) 次")
+                if status.isGuest {
+                    Text("访客账号每日可免费试用 \(status.dailyLimit) 次；在「我的 -> 账号」升级正式账号后可享每日 20 次免费额度。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } else if ai.isRefreshingOfficial {
+                ProgressView("正在查询官方模型状态…")
+            } else {
+                LabeledContent("当前模型", value: "学伴官方模型（试用）")
+                Text("每日零点（北京时间）自动重置免费额度。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let err = ai.officialStatusError {
+                Text(err)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+
+            Button {
+                Task { await ai.refreshOfficialStatus() }
+            } label: {
+                Label("刷新额度与状态", systemImage: "arrow.clockwise")
+            }
+            .disabled(ai.isRefreshingOfficial || !auth.isAuthenticated)
+        } header: {
+            Text("官方试用模型")
+        } footer: {
+            Text("由学伴后端代理转发，零配置即可体验高质量云端模型。服务端仅统计每日调用次数，不落盘保存你的简历、作答或聊天内容。")
+        }
+    }
+
+    @ViewBuilder
+    private var customSection: some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(CustomModelPreset.all) { preset in
+                        Button(preset.name) {
+                            ai.applyPreset(preset)
+                            customSavedNotice = false
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            TextField("接口地址（Base URL，例如 https://api.deepseek.com/v1）", text: $ai.customBaseURL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            TextField("模型名称（例如 deepseek-chat / qwen-plus）", text: $ai.customModel)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("API Key（本地模型如 Ollama 可留空）", text: $ai.customAPIKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+            Button("保存配置") {
+                ai.saveCustomConfig()
+                customSavedNotice = true
+            }
+            .disabled(ai.customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                      ai.customModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            Button {
+                customSavedNotice = false
+                Task { await ai.testCustomConnection() }
+            } label: {
+                if ai.isTestingCustom {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在测试连接…")
+                    }
+                } else {
+                    Label("测试连接", systemImage: "checkmark.shield")
+                }
+            }
+            .disabled(ai.isTestingCustom || !ai.isReady)
+
+            if customSavedNotice {
+                Label("已保存（API Key 已加密存于本机钥匙串）", systemImage: "checkmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.wechatInk)
+            }
+            if let msg = ai.customTestMessage {
+                Label(msg, systemImage: "checkmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.wechatInk)
+            }
+            if let err = ai.customTestError {
+                Text(err)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("自定义 OpenAI 兼容模型")
+        } footer: {
+            Text("支持任意 OpenAI 兼容接口（DeepSeek、通义千问、OpenAI、中转站或局域网 Ollama）。你的 API Key 仅加密保存在本机 Keychain，不会上传至学伴服务器。")
+        }
+    }
+
+    @ViewBuilder
+    private var localSection: some View {
+        Section {
+            LabeledContent("模型", value: ModelSetup.modelName)
+            if ai.model != nil {
+                Label("已安装，可离线运行", systemImage: "checkmark.circle")
+            } else {
+                modelActions
+            }
+            if let error = ai.error {
+                Text(error).foregroundStyle(.red)
+            }
+        } header: {
+            Text("端侧离线模型")
+        } footer: {
+            Text("模型文件约 1.12 GB。安装后，AI 教练直接在这台 iPhone 上完全离线处理简历、作答和其他输入，不消耗任何云端额度。")
+        }
     }
 
     @ViewBuilder

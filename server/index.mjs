@@ -65,8 +65,117 @@ function clientIP(req) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function createApp({ db = openDatabase() } = {}) {
+function resolveOfficialAIConfig(override = {}) {
+  const baseURL = String(override.baseURL ?? process.env.OFFICIAL_AI_BASE_URL ?? '').trim().replace(/\/+$/, '');
+  const apiKey = String(override.apiKey ?? process.env.OFFICIAL_AI_API_KEY ?? '').trim();
+  const model = String(override.model ?? process.env.OFFICIAL_AI_MODEL ?? '').trim();
+  const displayName =
+    String(override.displayName ?? process.env.OFFICIAL_AI_DISPLAY_NAME ?? '').trim() ||
+    model ||
+    '学伴官方模型';
+  const dailyLimitUser = Math.max(
+    1,
+    Number.parseInt(String(override.dailyLimitUser ?? process.env.OFFICIAL_AI_DAILY_LIMIT_USER ?? '20'), 10) || 20
+  );
+  const dailyLimitGuest = Math.max(
+    1,
+    Number.parseInt(String(override.dailyLimitGuest ?? process.env.OFFICIAL_AI_DAILY_LIMIT_GUEST ?? '5'), 10) || 5
+  );
+  const timeoutMs = Math.max(
+    5_000,
+    Number.parseInt(String(override.timeoutMs ?? process.env.OFFICIAL_AI_TIMEOUT_MS ?? '60000'), 10) || 60_000
+  );
+  const available = Boolean(baseURL && apiKey && model);
+  return { baseURL, apiKey, model, displayName, dailyLimitUser, dailyLimitGuest, timeoutMs, available };
+}
+
+function currentUsageDate() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function chatCompletionsURL(baseURL) {
+  const trimmed = baseURL.replace(/\/+$/, '');
+  if (trimmed.endsWith('/chat/completions')) return trimmed;
+  return `${trimmed}/chat/completions`;
+}
+
+async function callOfficialChatCompletions(config, { instruction, input, maxOutputTokens, jsonMode }, fetchImpl) {
+  const url = chatCompletionsURL(config.baseURL);
+  const systemPrompt = [
+    '你是「学伴」学习教练，善于用清晰的中文讲解任意学科知识并引导练习。',
+    instruction,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const maxTokens = Math.min(Math.max(Number(maxOutputTokens) || 1500, 128), 4096);
+
+  const sendOnce = async (useJsonFormat) => {
+    const payload = {
+      model: config.model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: input },
+      ],
+      temperature: 0.45,
+      max_tokens: maxTokens,
+    };
+    if (useJsonFormat) {
+      payload.response_format = { type: 'json_object' };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+    try {
+      const response = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.apiKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+      return { ok: response.ok, status: response.status, parsed };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let result = await sendOnce(Boolean(jsonMode));
+  // Some OpenAI-compatible providers reject response_format: json_object; retry once without it.
+  if (!result.ok && jsonMode && result.status === 400) {
+    result = await sendOnce(false);
+  }
+
+  if (!result.ok) {
+    const upstreamMsg = result.parsed?.error?.message || `上游模型返回 HTTP ${result.status}`;
+    throw Object.assign(new Error(`官方模型调用失败：${upstreamMsg}`), { statusCode: 502 });
+  }
+
+  const content = String(result.parsed?.choices?.[0]?.message?.content ?? '').trim();
+  if (!content) {
+    throw Object.assign(new Error('官方模型未返回有效文本，请重试'), { statusCode: 502 });
+  }
+  return content;
+}
+
+export function createApp({ db = openDatabase(), officialAI = {}, fetchImpl = fetch } = {}) {
+  const aiConfig = resolveOfficialAIConfig(officialAI);
   const authRateLimit = createRateLimiter({ maxRequests: 25, windowMs: 60_000 });
+  const aiRateLimit = createRateLimiter({ maxRequests: 15, windowMs: 60_000 });
   const allowedOrigins = new Set(
     (process.env.CORS_ALLOWED_ORIGINS || 'https://hanxusong.asia,https://studypal.hanxusong.asia')
       .split(',')
@@ -274,6 +383,126 @@ export function createApp({ db = openDatabase() } = {}) {
       if (req.method === 'DELETE' && pathname === '/api/v1/auth/me') {
         db.prepare('DELETE FROM users WHERE id = ?').run(userId);
         sendJSON(res, 200, { ok: true }, corsHeaders);
+        return;
+      }
+
+      // ── Official AI Proxy & Daily Trial Quota ───────────────────────
+      if (req.method === 'GET' && pathname === '/api/v1/ai/status') {
+        const today = currentUsageDate();
+        const dailyLimit = auth.user.isGuest ? aiConfig.dailyLimitGuest : aiConfig.dailyLimitUser;
+        const row = db
+          .prepare('SELECT request_count FROM ai_usage WHERE user_id = ? AND usage_date = ?')
+          .get(userId, today);
+        const usedToday = Number(row?.request_count || 0);
+        sendJSON(
+          res,
+          200,
+          {
+            available: aiConfig.available,
+            modelName: aiConfig.displayName,
+            dailyLimit,
+            usedToday,
+            remainingToday: Math.max(0, dailyLimit - usedToday),
+            isGuest: auth.user.isGuest,
+            resetTimezone: 'Asia/Shanghai',
+          },
+          corsHeaders
+        );
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/v1/ai/chat') {
+        if (!aiConfig.available) {
+          sendJSON(
+            res,
+            503,
+            { error: '官方试用模型暂未在服务端配置，请切换到端侧模型或自定义模型。' },
+            corsHeaders
+          );
+          return;
+        }
+        if (!aiRateLimit(`ai:${userId}`)) {
+          sendJSON(res, 429, { error: '请求过于频繁，请稍后再试。' }, corsHeaders);
+          return;
+        }
+        const today = currentUsageDate();
+        const dailyLimit = auth.user.isGuest ? aiConfig.dailyLimitGuest : aiConfig.dailyLimitUser;
+        const row = db
+          .prepare('SELECT request_count FROM ai_usage WHERE user_id = ? AND usage_date = ?')
+          .get(userId, today);
+        const usedToday = Number(row?.request_count || 0);
+        if (usedToday >= dailyLimit) {
+          const hint = auth.user.isGuest
+            ? `访客今日免费试用额度（${dailyLimit} 次）已用完，升级正式账号可享每日 ${aiConfig.dailyLimitUser} 次，或切换到端侧/自定义模型。`
+            : `今日官方模型免费额度（${dailyLimit} 次）已用完，明日零点重置，也可切换到端侧模型或自定义模型继续学习。`;
+          sendJSON(
+            res,
+            429,
+            {
+              error: hint,
+              code: 'QUOTA_EXCEEDED',
+              usage: { dailyLimit, usedToday, remainingToday: 0 },
+            },
+            corsHeaders
+          );
+          return;
+        }
+
+        const body = await readJSONBody(req);
+        const instruction = String(body.instruction || '').trim();
+        const input = String(body.input || '').trim();
+        if (!input || input.length > 20_000 || instruction.length > 10_000) {
+          sendJSON(res, 400, { error: '输入内容为空或超出长度限制（最多 20,000 字符）。' }, corsHeaders);
+          return;
+        }
+
+        let content;
+        try {
+          content = await callOfficialChatCompletions(
+            aiConfig,
+            {
+              instruction,
+              input,
+              maxOutputTokens: body.maxOutputTokens,
+              jsonMode: Boolean(body.jsonMode),
+            },
+            fetchImpl
+          );
+        } catch (err) {
+          const status = err?.name === 'AbortError' ? 504 : err?.statusCode || 502;
+          const msg =
+            err?.name === 'AbortError'
+              ? '官方模型响应超时，请稍后重试。'
+              : err?.message || '官方模型调用失败，请稍后重试。';
+          sendJSON(res, status, { error: msg }, corsHeaders);
+          return;
+        }
+
+        // Only record request count (never persist prompt/input/output content).
+        const now = Date.now();
+        db.prepare(`
+          INSERT INTO ai_usage (user_id, usage_date, request_count, updated_at)
+          VALUES (?, ?, 1, ?)
+          ON CONFLICT(user_id, usage_date) DO UPDATE SET
+            request_count = request_count + 1,
+            updated_at = excluded.updated_at
+        `).run(userId, today, now);
+
+        const nextUsed = usedToday + 1;
+        sendJSON(
+          res,
+          200,
+          {
+            content,
+            modelName: aiConfig.displayName,
+            usage: {
+              dailyLimit,
+              usedToday: nextUsed,
+              remainingToday: Math.max(0, dailyLimit - nextUsed),
+            },
+          },
+          corsHeaders
+        );
         return;
       }
 

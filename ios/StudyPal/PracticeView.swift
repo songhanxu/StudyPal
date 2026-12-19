@@ -410,10 +410,11 @@ struct PracticeRoundView: View {
                 case .failure(let message):
                     Label(message, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
+                    NavigationLink("切换或配置 AI 模型") { ModelSetupView() }
                 case .needsConfiguration:
-                    Text("安装端侧模型后即可解析作答。")
+                    Text(ai.setupHint)
                         .foregroundStyle(.secondary)
-                    NavigationLink("端侧模型") { ModelSetupView() }
+                    NavigationLink("AI 模型设置") { ModelSetupView() }
                 }
             }
             .studyCard()
@@ -450,8 +451,8 @@ struct PracticeRoundView: View {
 
     private func answerFollowUp(_ prompt: String, for question: Question) {
         guard reviewJob == nil else { return }
-        guard let model = ai.model else {
-            followUpError = "请先安装端侧模型。"
+        guard ai.isReady else {
+            followUpError = ai.setupHint
             return
         }
 
@@ -464,7 +465,7 @@ struct PracticeRoundView: View {
         )
         reviewJob = Task {
             do {
-                let reply = try ReviewReply.parse(await model.generate(request))
+                let reply = try ReviewReply.parse(await ai.generate(request))
                 guard !Task.isCancelled else { return }
                 guard reply.followUp != prompt, !followUps.contains(where: { $0.question == reply.followUp }) else {
                     throw CoachError.followUpFormat
@@ -480,7 +481,7 @@ struct PracticeRoundView: View {
 
     private func startReview(_ question: Question, answer: String) {
         guard reviewJob == nil else { return }
-        guard let model = ai.model else {
+        guard ai.isReady else {
             review = .needsConfiguration
             return
         }
@@ -496,7 +497,7 @@ struct PracticeRoundView: View {
         review = .loading
         reviewJob = Task {
             do {
-                let output = try ReviewReply.parse(await model.generate(request))
+                let output = try ReviewReply.parse(await ai.generate(request))
                 guard !Task.isCancelled else { return }
                 review = .result(output)
             } catch {

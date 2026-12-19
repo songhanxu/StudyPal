@@ -51,12 +51,14 @@ struct StudyPalApp: App {
     private func syncUserScope(_ userID: String?, token: String?) {
         study.switchUser(userID, token: token)
         interviewGeneration.switchUser(userID)
+        ai.updateAuthToken(token)
     }
 }
 
 struct ProfileView: View {
     @EnvironmentObject private var auth: AuthManager
     @EnvironmentObject private var study: StudyStore
+    @EnvironmentObject private var ai: ModelSetup
     @State private var showPolicy = false
 
     var body: some View {
@@ -108,8 +110,13 @@ struct ProfileView: View {
                     questionShelfLink(.mastered, count: study.masteredQuestions.count)
                 }
 
-                Section("端侧 AI") {
-                    NavigationLink("端侧模型设置") { ModelSetupView() }
+                Section("AI 引擎") {
+                    NavigationLink {
+                        ModelSetupView()
+                    } label: {
+                        LabeledContent("AI 模型设置", value: ai.mode.title)
+                    }
+                    LabeledContent("当前引擎", value: ai.activeEngineTitle)
                 }
 
                 Section("空间题库") {

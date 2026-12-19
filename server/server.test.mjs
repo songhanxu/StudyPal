@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { openDatabase } from './db.mjs';
 import { createApp } from './index.mjs';
 
-async function startTestServer() {
+async function startTestServer(options = {}) {
   const db = openDatabase(':memory:');
-  const { server } = createApp({ db });
+  const { server } = createApp({ db, ...options });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseURL = `http://127.0.0.1:${port}`;
@@ -131,6 +131,128 @@ test('server isolation: guest upgrade preserves data, users cannot see each othe
       body: { username: 'bob', password: 'secret123' },
     });
     assert.equal(relogin.status, 401);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('server official AI: status, chat proxy, daily quota for guest vs registered user, unconfigured 503', async () => {
+  // 1. Unconfigured official AI returns available: false and 503 on chat
+  const unconfigured = await startTestServer({
+    officialAI: { baseURL: '', apiKey: '', model: '' },
+  });
+  try {
+    const guest = await req(unconfigured.baseURL, '/api/v1/auth/guest', {
+      method: 'POST',
+      body: { agreedPolicy: true },
+    });
+    const status = await req(unconfigured.baseURL, '/api/v1/ai/status', { token: guest.json.token });
+    assert.equal(status.status, 200);
+    assert.equal(status.json.available, false);
+    assert.equal(status.json.dailyLimit, 5);
+    assert.equal(status.json.remainingToday, 5);
+
+    const chat = await req(unconfigured.baseURL, '/api/v1/ai/chat', {
+      method: 'POST',
+      token: guest.json.token,
+      body: { instruction: '请解释进程', input: '什么是进程' },
+    });
+    assert.equal(chat.status, 503);
+  } finally {
+    await unconfigured.close();
+  }
+
+  // 2. Configured official AI proxies OpenAI-compatible payload and enforces daily quota
+  let upstreamCalls = 0;
+  let lastUpstreamBody = null;
+  const mockFetch = async (_url, init) => {
+    upstreamCalls += 1;
+    lastUpstreamBody = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: '{"answer":"进程是资源分配的基本单位","followUp":"线程与进程有何区别？"}' } }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const srv = await startTestServer({
+    officialAI: {
+      baseURL: 'https://api.example.com/v1',
+      apiKey: 'sk-test-secret',
+      model: 'deepseek-chat',
+      displayName: 'DeepSeek-V3（官方试用）',
+      dailyLimitUser: 3,
+      dailyLimitGuest: 2,
+    },
+    fetchImpl: mockFetch,
+  });
+
+  try {
+    const guest = await req(srv.baseURL, '/api/v1/auth/guest', {
+      method: 'POST',
+      body: { agreedPolicy: true },
+    });
+    const guestToken = guest.json.token;
+
+    const st0 = await req(srv.baseURL, '/api/v1/ai/status', { token: guestToken });
+    assert.equal(st0.status, 200);
+    assert.equal(st0.json.available, true);
+    assert.equal(st0.json.modelName, 'DeepSeek-V3（官方试用）');
+    assert.equal(st0.json.dailyLimit, 2);
+    assert.equal(st0.json.remainingToday, 2);
+
+    // First call succeeds & requests json_object
+    const c1 = await req(srv.baseURL, '/api/v1/ai/chat', {
+      method: 'POST',
+      token: guestToken,
+      body: { instruction: '点评回答', input: '进程是什么', maxOutputTokens: 800, jsonMode: true },
+    });
+    assert.equal(c1.status, 200);
+    assert.equal(c1.json.usage.usedToday, 1);
+    assert.equal(c1.json.usage.remainingToday, 1);
+    assert.equal(lastUpstreamBody.response_format?.type, 'json_object');
+
+    // Second call uses last guest quota
+    const c2 = await req(srv.baseURL, '/api/v1/ai/chat', {
+      method: 'POST',
+      token: guestToken,
+      body: { instruction: '讲解知识点', input: 'TCP 三次握手' },
+    });
+    assert.equal(c2.status, 200);
+    assert.equal(c2.json.usage.remainingToday, 0);
+
+    // Third call hits guest daily quota (429) without calling upstream
+    const c3 = await req(srv.baseURL, '/api/v1/ai/chat', {
+      method: 'POST',
+      token: guestToken,
+      body: { instruction: '讲解知识点', input: 'HTTP/2' },
+    });
+    assert.equal(c3.status, 429);
+    assert.equal(c3.json.code, 'QUOTA_EXCEEDED');
+    assert.equal(upstreamCalls, 2);
+
+    // Upgrading guest to full account raises daily limit from 2 -> 3, granting 1 more call today
+    const up = await req(srv.baseURL, '/api/v1/auth/upgrade', {
+      method: 'POST',
+      token: guestToken,
+      body: { username: 'dana', displayName: 'Dana', password: 'password123' },
+    });
+    assert.equal(up.status, 200);
+    const danaToken = up.json.token;
+
+    const stUp = await req(srv.baseURL, '/api/v1/ai/status', { token: danaToken });
+    assert.equal(stUp.json.dailyLimit, 3);
+    assert.equal(stUp.json.usedToday, 2);
+    assert.equal(stUp.json.remainingToday, 1);
+
+    const c4 = await req(srv.baseURL, '/api/v1/ai/chat', {
+      method: 'POST',
+      token: danaToken,
+      body: { instruction: '讲解知识点', input: '虚拟内存' },
+    });
+    assert.equal(c4.status, 200);
+    assert.equal(c4.json.usage.remainingToday, 0);
   } finally {
     await srv.close();
   }

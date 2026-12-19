@@ -59,11 +59,33 @@ struct SyncSnapshotDTO: Decodable {
     let documents: [SyncDocumentDTO]
 }
 
+struct OfficialAIStatusDTO: Decodable, Equatable {
+    let available: Bool
+    let modelName: String
+    let dailyLimit: Int
+    let usedToday: Int
+    let remainingToday: Int
+    let isGuest: Bool
+}
+
+struct OfficialAIUsageDTO: Decodable, Equatable {
+    let dailyLimit: Int
+    let usedToday: Int
+    let remainingToday: Int
+}
+
+struct OfficialAIChatResponseDTO: Decodable {
+    let content: String
+    let modelName: String
+    let usage: OfficialAIUsageDTO
+}
+
 final class StudyPalAPIClient {
     static let shared = StudyPalAPIClient()
 
     private static let baseURLDefaultsKey = "studypal.serverBaseURL"
     private let session: URLSession
+    private let aiSession: URLSession
     private let decoder: JSONDecoder
 
     var baseURL: String {
@@ -92,6 +114,11 @@ final class StudyPalAPIClient {
         cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 30
         self.session = URLSession(configuration: cfg)
+
+        let aiCfg = URLSessionConfiguration.default
+        aiCfg.timeoutIntervalForRequest = 90
+        aiCfg.timeoutIntervalForResource = 120
+        self.aiSession = URLSession(configuration: aiCfg)
 
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .custom { decoder in
@@ -201,6 +228,37 @@ final class StudyPalAPIClient {
         let _: [String: Bool] = try await request(path: "/api/v1/sync/documents/\(encodedID)", method: "DELETE", token: token)
     }
 
+    // MARK: - Official AI Proxy Endpoints
+
+    func fetchOfficialAIStatus(token: String) async throws -> OfficialAIStatusDTO {
+        try await request(path: "/api/v1/ai/status", method: "GET", token: token)
+    }
+
+    func officialAIChat(
+        token: String,
+        instruction: String,
+        input: String,
+        maxOutputTokens: Int?,
+        jsonMode: Bool
+    ) async throws -> OfficialAIChatResponseDTO {
+        var payload: [String: Any] = [
+            "instruction": instruction,
+            "input": input,
+            "jsonMode": jsonMode,
+        ]
+        if let maxOutputTokens {
+            payload["maxOutputTokens"] = maxOutputTokens
+        }
+        let bodyData = try JSONSerialization.data(withJSONObject: payload)
+        return try await perform(
+            path: "/api/v1/ai/chat",
+            method: "POST",
+            token: token,
+            bodyData: bodyData,
+            using: aiSession
+        )
+    }
+
     // MARK: - Core HTTP
 
     private func request<T: Decodable>(
@@ -210,7 +268,7 @@ final class StudyPalAPIClient {
         body: [String: Any]? = nil
     ) async throws -> T {
         let bodyData = try body.map { try JSONSerialization.data(withJSONObject: $0) }
-        return try await perform(path: path, method: method, token: token, bodyData: bodyData)
+        return try await perform(path: path, method: method, token: token, bodyData: bodyData, using: session)
     }
 
     private func requestEncodable<T: Decodable, B: Encodable>(
@@ -220,14 +278,15 @@ final class StudyPalAPIClient {
         body: B
     ) async throws -> T {
         let bodyData = try JSONEncoder().encode(body)
-        return try await perform(path: path, method: method, token: token, bodyData: bodyData)
+        return try await perform(path: path, method: method, token: token, bodyData: bodyData, using: session)
     }
 
     private func perform<T: Decodable>(
         path: String,
         method: String,
         token: String?,
-        bodyData: Data?
+        bodyData: Data?,
+        using targetSession: URLSession
     ) async throws -> T {
         guard let url = URL(string: "\(baseURL)\(path)") else {
             throw StudyPalAPIError.invalidURL
@@ -245,7 +304,7 @@ final class StudyPalAPIClient {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: req)
+            (data, response) = try await targetSession.data(for: req)
         } catch {
             throw StudyPalAPIError.network(error.localizedDescription)
         }

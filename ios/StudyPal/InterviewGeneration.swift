@@ -125,11 +125,11 @@ final class InterviewGeneration: ObservableObject {
         return false
     }
 
-    func start(_ request: CoachRequest, using model: LocalModel) {
-        resume(Work(request: request), using: model)
+    func start(_ request: CoachRequest, using ai: ModelSetup) {
+        resume(Work(request: request), using: ai)
     }
 
-    func resume(_ pending: Work, using model: LocalModel) {
+    func resume(_ pending: Work, using ai: ModelSetup) {
         guard !isRunning else { return }
         activeTitle = pending.title
         state = .running(pending.step)
@@ -137,14 +137,14 @@ final class InterviewGeneration: ObservableObject {
             var work = pending
             do {
                 if work.plan == nil {
-                    work.plan = try await generateStep(work.request, using: model, parse: InterviewPlan.parse)
+                    work.plan = try await generateStep(work.request, using: ai, parse: InterviewPlan.parse)
                 }
                 guard var plan = work.plan else { throw CoachError.interviewFormat }
                 activeTitle = work.title
                 while plan.topics.count < InterviewPlan.questionCount {
                     state = .running(work.step)
                     let request = plan.additionalTopicRequest(original: work.request)
-                    plan = try await generateStep(request, using: model) { response in
+                    plan = try await generateStep(request, using: ai) { response in
                         var updated = plan
                         try updated.appendTopic(response)
                         return updated
@@ -155,7 +155,7 @@ final class InterviewGeneration: ObservableObject {
                     let start = work.questions.count
                     state = .running(work.step)
                     let request = plan.questionRequest(at: start)
-                    let question = try await generateStep(request, using: model) { response in
+                    let question = try await generateStep(request, using: ai) { response in
                         try plan.parseQuestion(response, at: start)
                     }
                     work.questions.append(question)
@@ -173,12 +173,12 @@ final class InterviewGeneration: ObservableObject {
         }
     }
 
-    private func generateStep<Value>(_ request: CoachRequest, using model: LocalModel,
+    private func generateStep<Value>(_ request: CoachRequest, using ai: ModelSetup,
                                      parse: (String) throws -> Value) async throws -> Value {
         do {
-            return try parse(await model.generate(request))
+            return try parse(await ai.generate(request))
         } catch CoachError.interviewFormat, CoachError.outputLimit, CoachError.inference {
-            return try parse(await model.generate(request))
+            return try parse(await ai.generate(request))
         }
     }
 
@@ -211,11 +211,11 @@ struct InterviewResultView: View {
                     Label(message, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
                         .studyCard()
-                    if let model = ai.model {
-                        Button("重试当前步骤") { generation.resume(work, using: model) }
+                    if ai.isReady {
+                        Button("重试当前步骤") { generation.resume(work, using: ai) }
                             .buttonStyle(ActionButton())
                     }
-                    NavigationLink("端侧模型") { ModelSetupView() }
+                    NavigationLink("AI 模型设置") { ModelSetupView() }
                 case nil:
                     ContentUnavailableView("暂无模拟面试", systemImage: "doc.text")
                 }

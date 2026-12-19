@@ -9,6 +9,8 @@ struct CoachRequest: Identifiable {
     var grammar: String?
     var interviewRole: String?
 
+    var expectsJSON: Bool { grammar != nil }
+
     static func interview(resume: String, role: String, jobDescription: String) -> Self {
         let target = role.isEmpty ? (jobDescription.isEmpty ? "目标岗位" : "从岗位描述判断") : role
         let job = jobDescription.isEmpty ? "未提供岗位描述" : jobDescription
@@ -31,7 +33,7 @@ struct CoachRequest: Identifiable {
         return Self(
             title: "资料生成课程与自测题",
             instruction: """
-                你是「学伴」端侧学习教练。请根据用户提供的「\(topicLabel)」学习资料（场景：\(mode.displayName)），提炼结构化知识要点并生成 3 至 5 道高质量自测题。
+                你是「学伴」学习教练。请根据用户提供的「\(topicLabel)」学习资料（场景：\(mode.displayName)），提炼结构化知识要点并生成 3 至 5 道高质量自测题。
                 仅返回严格符合格式的中文 JSON 对象，字段顺序如下：
                 1. summary：100 字以内的资料核心摘要。
                 2. keyPoints：2 至 4 个核心要点，每项含 title（要点标题）、detail（清晰原理解释）、example（具体例子或应用场景）。
@@ -80,7 +82,7 @@ struct CoachRequest: Identifiable {
 
     static func explain(topic: String, subject: String = "通用学习", mode: StudyMode = .general) -> Self {
         Self(title: "知识点讲解", instruction: """
-            你是「学伴」端侧学习教练。请用中文讲解「\(subject)」（\(mode.displayName)）中的知识点。
+            你是「学伴」学习教练。请用中文讲解「\(subject)」（\(mode.displayName)）中的知识点。
             给出直观定义、一个贴近实际的例子、一个常见误区及纠正方法，最后出一道带参考答案的小练习。
             使用短段落，遇到不确定信息明确标注。
             """, input: topic)
@@ -143,26 +145,40 @@ struct ReviewReply: Decodable {
 
 func coachJSONData(_ output: String) -> Data {
     var json = output.trimmingCharacters(in: .whitespacesAndNewlines)
-    if json.hasPrefix("```"), json.hasSuffix("```"), let newline = json.firstIndex(of: "\n") {
-        json = String(json[json.index(after: newline)...].dropLast(3))
+    if json.hasPrefix("```"), let newline = json.firstIndex(of: "\n") {
+        var stripped = String(json[json.index(after: newline)...])
+        if let endFence = stripped.range(of: "```", options: .backwards) {
+            stripped = String(stripped[..<endFence.lowerBound])
+        }
+        json = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if !(json.hasPrefix("{") && json.hasSuffix("}")),
+       let firstBrace = json.firstIndex(of: "{"),
+       let lastBrace = json.lastIndex(of: "}"),
+       firstBrace < lastBrace {
+        json = String(json[firstBrace...lastBrace])
     }
     return Data(json.utf8)
 }
 
 enum CoachError: LocalizedError {
     case inputSize, response, followUpFormat, interviewFormat, studyMaterialFormat, outputLimit, contextLimit, modelLoad, inference
+    case notConfigured(String)
+    case remote(String)
 
     var errorDescription: String? {
         switch self {
         case .inputSize: return "输入需在 1 至 \(LocalModel.maxInputCharacters.formatted()) 字符之间。"
-        case .response: return "端侧模型未返回可用文本，请重试。"
-        case .interviewFormat: return "端侧模型生成的面试题缺少内容或出现重复，请重试当前步骤。"
-        case .studyMaterialFormat: return "端侧模型生成的知识卡片与自测题格式不完整，请精简资料后重试。"
-        case .outputLimit: return "端侧回答达到长度上限，请精简输入后重试。"
-        case .contextLimit: return "输入超出端侧模型的上下文容量，请精简输入后重试。"
-        case .followUpFormat: return "端侧模型未返回完整的答案和追问，请重试。"
-        case .modelLoad: return "无法在此设备上加载端侧模型。请关闭其他 App 后重试。"
-        case .inference: return "端侧模型推理失败，请回到 App 后重试。"
+        case .response: return "AI 模型未返回可用文本，请重试。"
+        case .interviewFormat: return "AI 模型生成的面试题缺少内容或出现重复，请重试当前步骤。"
+        case .studyMaterialFormat: return "AI 模型生成的知识卡片与自测题格式不完整，请精简资料后重试。"
+        case .outputLimit: return "回答达到长度上限，请精简输入后重试。"
+        case .contextLimit: return "输入超出当前模型的上下文容量，请精简输入后重试。"
+        case .followUpFormat: return "AI 模型未返回完整的答案和追问，请重试。"
+        case .modelLoad: return "无法在此设备上加载端侧模型。请关闭其他 App 后重试，或切换到官方/自定义模型。"
+        case .inference: return "模型推理失败，请重试。"
+        case .notConfigured(let message): return message
+        case .remote(let message): return message
         }
     }
 }

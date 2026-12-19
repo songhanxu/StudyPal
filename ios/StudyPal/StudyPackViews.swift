@@ -172,24 +172,24 @@ struct DocumentQuizGeneratorView: View {
                     if isGenerating {
                         HStack(spacing: 8) {
                             ProgressView()
-                            Text("端侧 AI 正在提炼要点并出题…")
+                            Text("AI 正在提炼要点并出题…")
                         }
                     } else {
-                        Text("端侧 AI 生成知识卡片与自测题")
+                        Text("AI 生成知识卡片与自测题（\(ai.mode.shortLabel)）")
                     }
                 }
                 .buttonStyle(ActionButton())
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isGenerating)
+            } footer: {
+                Text(ai.privacyNotice)
             }
 
             if let genError {
                 Section("提示") {
                     Text(genError).font(.footnote).foregroundStyle(.red)
-                    if ai.model == nil {
-                        NavigationLink("去安装端侧模型") { ModelSetupView() }
-                    }
+                    NavigationLink("AI 模型设置") { ModelSetupView() }
                 }
             }
 
@@ -252,8 +252,8 @@ struct DocumentQuizGeneratorView: View {
     }
 
     private func runGeneration() {
-        guard let model = ai.model else {
-            genError = "请先安装端侧模型后再使用 AI 自动出题。"
+        guard ai.isReady else {
+            genError = ai.setupHint
             return
         }
         let cleanContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -276,7 +276,7 @@ struct DocumentQuizGeneratorView: View {
         )
         Task {
             do {
-                let output = try await model.generate(req)
+                let output = try await ai.generate(req)
                 let parsed = try GeneratedStudyMaterial.parse(output)
                 await MainActor.run {
                     study.saveGeneratedStudyMaterial(parsed, sourceTitle: title)
