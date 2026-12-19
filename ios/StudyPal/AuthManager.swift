@@ -8,11 +8,15 @@ struct UserAccount: Codable, Identifiable, Equatable {
     var displayName: String
     var email: String?
     var isGuest: Bool
+    var role: String?
     var createdAt: Date
     var lastLoginAt: Date
 
+    var isAdmin: Bool { role == "admin" }
+
     var badgeText: String {
-        isGuest ? "访客试用" : "正式账号"
+        if isAdmin { return "管理员" }
+        return isGuest ? "访客试用" : "正式账号"
     }
 }
 

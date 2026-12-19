@@ -257,3 +257,100 @@ test('server official AI: status, chat proxy, daily quota for guest vs registere
     await srv.close();
   }
 });
+
+test('server admin role & global token/request budget (aligned with Wayfinder)', async () => {
+  const mockFetch = async () =>
+    new Response(
+      JSON.stringify({
+        choices: [{ message: { content: '测试回复' } }],
+        usage: { total_tokens: 60 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+
+  const srv = await startTestServer({
+    admin: { username: 'boss', password: 'adminpassword123' },
+    officialAI: {
+      baseURL: 'https://api.example.com/v1',
+      apiKey: 'sk-test-secret',
+      model: 'deepseek-chat',
+      dailyLimitUser: 10,
+      dailyLimitGuest: 5,
+      dailyLimitTotal: 10,
+      dailyTokenBudget: 100, // Low token budget to test global cap
+    },
+    fetchImpl: mockFetch,
+  });
+
+  try {
+    // Admin can log in with bootstrapped credentials and has role='admin' + unlimited AI
+    const adminLogin = await req(srv.baseURL, '/api/v1/auth/login', {
+      method: 'POST',
+      body: { username: 'boss', password: 'adminpassword123' },
+    });
+    assert.equal(adminLogin.status, 200);
+    assert.equal(adminLogin.json.user.role, 'admin');
+    const adminToken = adminLogin.json.token;
+
+    const adminStatus = await req(srv.baseURL, '/api/v1/ai/status', { token: adminToken });
+    assert.equal(adminStatus.status, 200);
+    assert.equal(adminStatus.json.unlimited, true);
+    assert.equal(adminStatus.json.remainingToday, null);
+
+    // Admin makes 3 calls (180 tokens > 100 global budget) — all succeed and do NOT exhaust global public budget
+    for (let i = 0; i < 3; i += 1) {
+      const r = await req(srv.baseURL, '/api/v1/ai/chat', {
+        method: 'POST',
+        token: adminToken,
+        body: { instruction: '讲解', input: `管理员问题 ${i}` },
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.json.usage.unlimited, true);
+      assert.equal(r.json.usage.remainingToday, null);
+    }
+
+    // Normal user still has full public quota (admin calls did not eat '*' quota)
+    const reg = await req(srv.baseURL, '/api/v1/auth/register', {
+      method: 'POST',
+      body: { username: 'eva', password: 'password123', agreedPolicy: true },
+    });
+    assert.equal(reg.status, 201);
+    assert.equal(reg.json.user.role, 'user');
+    const evaToken = reg.json.token;
+
+    // 1st call: 60 tokens (< 100)
+    const e1 = await req(srv.baseURL, '/api/v1/ai/chat', {
+      method: 'POST',
+      token: evaToken,
+      body: { instruction: '讲解', input: '普通用户问题 1' },
+    });
+    assert.equal(e1.status, 200);
+
+    // 2nd call: 120 tokens (>= 100 global budget) -> succeeds, then global token budget hits cap
+    const e2 = await req(srv.baseURL, '/api/v1/ai/chat', {
+      method: 'POST',
+      token: evaToken,
+      body: { instruction: '讲解', input: '普通用户问题 2' },
+    });
+    assert.equal(e2.status, 200);
+    assert.equal(e2.json.usage.remainingToday, 0);
+
+    // 3rd call for normal user blocked by global token budget
+    const e3 = await req(srv.baseURL, '/api/v1/ai/chat', {
+      method: 'POST',
+      token: evaToken,
+      body: { instruction: '讲解', input: '普通用户问题 3' },
+    });
+    assert.equal(e3.status, 429);
+
+    // Admin is STILL unaffected even when global public token budget is exhausted
+    const adminAfter = await req(srv.baseURL, '/api/v1/ai/chat', {
+      method: 'POST',
+      token: adminToken,
+      body: { instruction: '讲解', input: '管理员继续提问' },
+    });
+    assert.equal(adminAfter.status, 200);
+  } finally {
+    await srv.close();
+  }
+});

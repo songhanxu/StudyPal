@@ -49,7 +49,7 @@ export function authenticateBearer(db, authHeader) {
   const now = Date.now();
 
   const row = db.prepare(`
-    SELECT u.id, u.username, u.display_name, u.email, u.is_guest, u.created_at, u.last_login_at, s.expires_at
+    SELECT u.id, u.username, u.display_name, u.email, u.is_guest, u.role, u.created_at, u.last_login_at, s.expires_at
     FROM sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?
@@ -75,9 +75,52 @@ export function formatUser(row) {
     displayName: row.display_name,
     email: row.email ?? null,
     isGuest: Boolean(row.is_guest),
+    role: row.role === 'admin' ? 'admin' : 'user',
     createdAt: new Date(row.created_at).toISOString(),
     lastLoginAt: new Date(row.last_login_at).toISOString(),
   };
+}
+
+/**
+ * Bootstrap or sync an admin password account from environment variables
+ * (aligned with Wayfinder's ADMIN_USERNAME / ADMIN_PASSWORD convention).
+ */
+export function ensureAdminAccount(
+  db,
+  {
+    username = process.env.ADMIN_USERNAME,
+    password = process.env.ADMIN_PASSWORD,
+  } = {}
+) {
+  const cleanUser = normalizeUsername(username);
+  const cleanPass = String(password || '');
+  if (!cleanUser || !cleanPass) return null;
+  if (!isValidUsername(cleanUser)) {
+    throw new Error('ADMIN_USERNAME 需为 3–48 位字母、数字、下划线或邮箱');
+  }
+  if (cleanPass.length < 8) {
+    throw new Error('ADMIN_PASSWORD 至少需要 8 位字符');
+  }
+
+  const now = Date.now();
+  const { salt, hash } = hashPassword(cleanPass);
+  const existing = db.prepare('SELECT id FROM users WHERE username = ? LIMIT 1').get(cleanUser);
+  if (existing) {
+    db.prepare(`
+      UPDATE users
+      SET role = 'admin', is_guest = 0, password_salt = ?, password_hash = ?
+      WHERE id = ?
+    `).run(salt, hash, existing.id);
+    return existing.id;
+  }
+
+  const id = crypto.randomUUID();
+  const email = cleanUser.includes('@') ? cleanUser : null;
+  db.prepare(`
+    INSERT INTO users (id, username, display_name, email, password_salt, password_hash, is_guest, role, created_at, last_login_at)
+    VALUES (?, ?, ?, ?, ?, ?, 0, 'admin', ?, ?)
+  `).run(id, cleanUser, '管理员', email, salt, hash, now, now);
+  return id;
 }
 
 export function createRateLimiter({ maxRequests = 30, windowMs = 60_000, maxKeys = 10_000 } = {}) {

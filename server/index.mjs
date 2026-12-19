@@ -5,6 +5,7 @@ import {
   authenticateBearer,
   createRateLimiter,
   createSession,
+  ensureAdminAccount,
   formatUser,
   hashPassword,
   hashToken,
@@ -66,27 +67,107 @@ function clientIP(req) {
 }
 
 function resolveOfficialAIConfig(override = {}) {
-  const baseURL = String(override.baseURL ?? process.env.OFFICIAL_AI_BASE_URL ?? '').trim().replace(/\/+$/, '');
-  const apiKey = String(override.apiKey ?? process.env.OFFICIAL_AI_API_KEY ?? '').trim();
-  const model = String(override.model ?? process.env.OFFICIAL_AI_MODEL ?? '').trim();
+  const baseURL = String(
+    override.baseURL ?? process.env.OFFICIAL_AI_BASE_URL ?? process.env.LLM_BASE_URL ?? ''
+  ).trim().replace(/\/+$/, '');
+  const apiKey = String(
+    override.apiKey ?? process.env.OFFICIAL_AI_API_KEY ?? process.env.LLM_API_KEY ?? ''
+  ).trim();
+  const model = String(
+    override.model ?? process.env.OFFICIAL_AI_MODEL ?? process.env.LLM_MODEL ?? ''
+  ).trim();
   const displayName =
     String(override.displayName ?? process.env.OFFICIAL_AI_DISPLAY_NAME ?? '').trim() ||
     model ||
     '学伴官方模型';
   const dailyLimitUser = Math.max(
     1,
-    Number.parseInt(String(override.dailyLimitUser ?? process.env.OFFICIAL_AI_DAILY_LIMIT_USER ?? '20'), 10) || 20
+    Number.parseInt(
+      String(
+        override.dailyLimitUser ??
+          process.env.AI_MEMBER_DAILY ??
+          process.env.OFFICIAL_AI_DAILY_LIMIT_USER ??
+          '30'
+      ),
+      10
+    ) || 30
   );
   const dailyLimitGuest = Math.max(
     1,
-    Number.parseInt(String(override.dailyLimitGuest ?? process.env.OFFICIAL_AI_DAILY_LIMIT_GUEST ?? '5'), 10) || 5
+    Number.parseInt(
+      String(
+        override.dailyLimitGuest ??
+          process.env.AI_GUEST_DAILY ??
+          process.env.OFFICIAL_AI_DAILY_LIMIT_GUEST ??
+          '5'
+      ),
+      10
+    ) || 5
+  );
+  const dailyLimitTotal = Math.max(
+    1,
+    Number.parseInt(String(override.dailyLimitTotal ?? process.env.AI_TOTAL_DAILY ?? '500'), 10) || 500
+  );
+  const dailyTokenBudget = Math.max(
+    1,
+    Number.parseInt(String(override.dailyTokenBudget ?? process.env.AI_TOTAL_TOKENS ?? '1000000'), 10) || 1_000_000
+  );
+  const concurrency = Math.max(
+    1,
+    Number.parseInt(String(override.concurrency ?? process.env.AI_CONCURRENCY ?? '4'), 10) || 4
   );
   const timeoutMs = Math.max(
     5_000,
     Number.parseInt(String(override.timeoutMs ?? process.env.OFFICIAL_AI_TIMEOUT_MS ?? '60000'), 10) || 60_000
   );
   const available = Boolean(baseURL && apiKey && model);
-  return { baseURL, apiKey, model, displayName, dailyLimitUser, dailyLimitGuest, timeoutMs, available };
+  return {
+    baseURL,
+    apiKey,
+    model,
+    displayName,
+    dailyLimitUser,
+    dailyLimitGuest,
+    dailyLimitTotal,
+    dailyTokenBudget,
+    concurrency,
+    timeoutMs,
+    available,
+  };
+}
+
+function getUsageRow(db, date, scope) {
+  const row = db
+    .prepare('SELECT request_count, token_count FROM ai_usage WHERE usage_date = ? AND scope = ?')
+    .get(date, scope);
+  return {
+    requests: Number(row?.request_count || 0),
+    tokens: Number(row?.token_count || 0),
+  };
+}
+
+function computeAIStatus(db, aiConfig, user, date) {
+  const isAdmin = user.role === 'admin';
+  const dailyLimit = user.isGuest ? aiConfig.dailyLimitGuest : aiConfig.dailyLimitUser;
+  const mine = getUsageRow(db, date, user.id);
+  const global = getUsageRow(db, date, '*');
+  const remainingToday = isAdmin
+    ? null
+    : global.tokens >= aiConfig.dailyTokenBudget
+      ? 0
+      : Math.max(0, Math.min(dailyLimit - mine.requests, aiConfig.dailyLimitTotal - global.requests));
+
+  return {
+    available: aiConfig.available,
+    modelName: aiConfig.displayName,
+    role: user.role,
+    unlimited: isAdmin,
+    dailyLimit,
+    usedToday: mine.requests,
+    remainingToday,
+    isGuest: user.isGuest,
+    resetTimezone: 'Asia/Shanghai',
+  };
 }
 
 function currentUsageDate() {
@@ -169,13 +250,16 @@ async function callOfficialChatCompletions(config, { instruction, input, maxOutp
   if (!content) {
     throw Object.assign(new Error('官方模型未返回有效文本，请重试'), { statusCode: 502 });
   }
-  return content;
+  const totalTokens = Number(result.parsed?.usage?.total_tokens || 0);
+  return { content, totalTokens: Number.isSafeInteger(totalTokens) && totalTokens > 0 ? totalTokens : 0 };
 }
 
-export function createApp({ db = openDatabase(), officialAI = {}, fetchImpl = fetch } = {}) {
+export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fetchImpl = fetch } = {}) {
+  ensureAdminAccount(db, admin);
   const aiConfig = resolveOfficialAIConfig(officialAI);
   const authRateLimit = createRateLimiter({ maxRequests: 25, windowMs: 60_000 });
   const aiRateLimit = createRateLimiter({ maxRequests: 15, windowMs: 60_000 });
+  const activeAIUsers = new Set();
   const allowedOrigins = new Set(
     (process.env.CORS_ALLOWED_ORIGINS || 'https://hanxusong.asia,https://studypal.hanxusong.asia')
       .split(',')
@@ -381,33 +465,16 @@ export function createApp({ db = openDatabase(), officialAI = {}, fetchImpl = fe
       }
 
       if (req.method === 'DELETE' && pathname === '/api/v1/auth/me') {
+        db.prepare('DELETE FROM ai_usage WHERE scope = ?').run(userId);
         db.prepare('DELETE FROM users WHERE id = ?').run(userId);
         sendJSON(res, 200, { ok: true }, corsHeaders);
         return;
       }
 
-      // ── Official AI Proxy & Daily Trial Quota ───────────────────────
+      // ── Official AI Proxy & Daily Trial Quota (aligned with Wayfinder) ─
       if (req.method === 'GET' && pathname === '/api/v1/ai/status') {
         const today = currentUsageDate();
-        const dailyLimit = auth.user.isGuest ? aiConfig.dailyLimitGuest : aiConfig.dailyLimitUser;
-        const row = db
-          .prepare('SELECT request_count FROM ai_usage WHERE user_id = ? AND usage_date = ?')
-          .get(userId, today);
-        const usedToday = Number(row?.request_count || 0);
-        sendJSON(
-          res,
-          200,
-          {
-            available: aiConfig.available,
-            modelName: aiConfig.displayName,
-            dailyLimit,
-            usedToday,
-            remainingToday: Math.max(0, dailyLimit - usedToday),
-            isGuest: auth.user.isGuest,
-            resetTimezone: 'Asia/Shanghai',
-          },
-          corsHeaders
-        );
+        sendJSON(res, 200, computeAIStatus(db, aiConfig, auth.user, today), corsHeaders);
         return;
       }
 
@@ -421,27 +488,34 @@ export function createApp({ db = openDatabase(), officialAI = {}, fetchImpl = fe
           );
           return;
         }
-        if (!aiRateLimit(`ai:${userId}`)) {
+        const isAdmin = auth.user.role === 'admin';
+        if (!isAdmin && !aiRateLimit(`ai:${userId}`)) {
           sendJSON(res, 429, { error: '请求过于频繁，请稍后再试。' }, corsHeaders);
           return;
         }
+        if (activeAIUsers.has(userId) || activeAIUsers.size >= aiConfig.concurrency) {
+          sendJSON(res, 429, { error: 'AI 服务当前并发繁忙或上一条请求尚未完成，请稍候再试。' }, corsHeaders);
+          return;
+        }
+
         const today = currentUsageDate();
-        const dailyLimit = auth.user.isGuest ? aiConfig.dailyLimitGuest : aiConfig.dailyLimitUser;
-        const row = db
-          .prepare('SELECT request_count FROM ai_usage WHERE user_id = ? AND usage_date = ?')
-          .get(userId, today);
-        const usedToday = Number(row?.request_count || 0);
-        if (usedToday >= dailyLimit) {
+        const statusBefore = computeAIStatus(db, aiConfig, auth.user, today);
+        if (!isAdmin && (statusBefore.remainingToday ?? 0) <= 0) {
           const hint = auth.user.isGuest
-            ? `访客今日免费试用额度（${dailyLimit} 次）已用完，升级正式账号可享每日 ${aiConfig.dailyLimitUser} 次，或切换到端侧/自定义模型。`
-            : `今日官方模型免费额度（${dailyLimit} 次）已用完，明日零点重置，也可切换到端侧模型或自定义模型继续学习。`;
+            ? `访客今日免费试用额度（${statusBefore.dailyLimit} 次）已用完，升级正式账号可享每日 ${aiConfig.dailyLimitUser} 次，或切换到端侧/自定义模型。`
+            : `今日官方模型免费额度已用完（个人上限 ${statusBefore.dailyLimit} 次/天），明日零点重置，也可切换到端侧模型或自定义模型继续学习。`;
           sendJSON(
             res,
             429,
             {
               error: hint,
               code: 'QUOTA_EXCEEDED',
-              usage: { dailyLimit, usedToday, remainingToday: 0 },
+              usage: {
+                dailyLimit: statusBefore.dailyLimit,
+                usedToday: statusBefore.usedToday,
+                remainingToday: 0,
+                unlimited: false,
+              },
             },
             corsHeaders
           );
@@ -456,9 +530,26 @@ export function createApp({ db = openDatabase(), officialAI = {}, fetchImpl = fe
           return;
         }
 
-        let content;
+        // Synchronously reserve concurrency + request count before calling upstream
+        // (aligned with Wayfinder: prevents concurrent bursts & upstream retry abuse;
+        // admins do not consume global '*' public quota).
+        activeAIUsers.add(userId);
+        const now = Date.now();
+        const upsertCount = db.prepare(`
+          INSERT INTO ai_usage (usage_date, scope, request_count, token_count, updated_at)
+          VALUES (?, ?, 1, 0, ?)
+          ON CONFLICT(usage_date, scope) DO UPDATE SET
+            request_count = request_count + 1,
+            updated_at = excluded.updated_at
+        `);
+        upsertCount.run(today, userId, now);
+        if (!isAdmin) {
+          upsertCount.run(today, '*', now);
+        }
+
+        let aiResult;
         try {
-          content = await callOfficialChatCompletions(
+          aiResult = await callOfficialChatCompletions(
             aiConfig,
             {
               instruction,
@@ -476,29 +567,33 @@ export function createApp({ db = openDatabase(), officialAI = {}, fetchImpl = fe
               : err?.message || '官方模型调用失败，请稍后重试。';
           sendJSON(res, status, { error: msg }, corsHeaders);
           return;
+        } finally {
+          activeAIUsers.delete(userId);
         }
 
-        // Only record request count (never persist prompt/input/output content).
-        const now = Date.now();
-        db.prepare(`
-          INSERT INTO ai_usage (user_id, usage_date, request_count, updated_at)
-          VALUES (?, ?, 1, ?)
-          ON CONFLICT(user_id, usage_date) DO UPDATE SET
-            request_count = request_count + 1,
-            updated_at = excluded.updated_at
-        `).run(userId, today, now);
+        if (aiResult.totalTokens > 0) {
+          const addTokens = db.prepare(
+            'UPDATE ai_usage SET token_count = token_count + ?, updated_at = ? WHERE usage_date = ? AND scope = ?'
+          );
+          const ts = Date.now();
+          addTokens.run(aiResult.totalTokens, ts, today, userId);
+          if (!isAdmin) {
+            addTokens.run(aiResult.totalTokens, ts, today, '*');
+          }
+        }
 
-        const nextUsed = usedToday + 1;
+        const statusAfter = computeAIStatus(db, aiConfig, auth.user, today);
         sendJSON(
           res,
           200,
           {
-            content,
+            content: aiResult.content,
             modelName: aiConfig.displayName,
             usage: {
-              dailyLimit,
-              usedToday: nextUsed,
-              remainingToday: Math.max(0, dailyLimit - nextUsed),
+              dailyLimit: statusAfter.dailyLimit,
+              usedToday: statusAfter.usedToday,
+              remainingToday: statusAfter.remainingToday,
+              unlimited: statusAfter.unlimited,
             },
           },
           corsHeaders

@@ -62,16 +62,21 @@ struct SyncSnapshotDTO: Decodable {
 struct OfficialAIStatusDTO: Decodable, Equatable {
     let available: Bool
     let modelName: String
+    let role: String?
+    let unlimited: Bool?
     let dailyLimit: Int
     let usedToday: Int
-    let remainingToday: Int
+    let remainingToday: Int?
     let isGuest: Bool
+
+    var isUnlimited: Bool { unlimited == true || role == "admin" }
 }
 
 struct OfficialAIUsageDTO: Decodable, Equatable {
     let dailyLimit: Int
     let usedToday: Int
-    let remainingToday: Int
+    let remainingToday: Int?
+    let unlimited: Bool?
 }
 
 struct OfficialAIChatResponseDTO: Decodable {

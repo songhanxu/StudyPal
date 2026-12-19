@@ -386,9 +386,13 @@ struct ModelSetupView: View {
             if let status = ai.officialStatus {
                 LabeledContent("服务状态", value: status.available ? "可用" : "暂未开启")
                 LabeledContent("当前模型", value: status.modelName)
-                LabeledContent("今日剩余额度", value: "\(status.remainingToday) / \(status.dailyLimit) 次")
+                if status.isUnlimited {
+                    LabeledContent("今日额度", value: "无限制（管理员 · 已用 \(status.usedToday) 次）")
+                } else {
+                    LabeledContent("今日剩余额度", value: "\(status.remainingToday ?? 0) / \(status.dailyLimit) 次")
+                }
                 if status.isGuest {
-                    Text("访客账号每日可免费试用 \(status.dailyLimit) 次；在「我的 -> 账号」升级正式账号后可享每日 20 次免费额度。")
+                    Text("访客账号每日可免费试用 \(status.dailyLimit) 次；在「我的 -> 账号」升级正式账号后可享每日 30 次免费额度。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

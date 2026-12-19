@@ -257,7 +257,7 @@ final class ModelSetup: ObservableObject {
         case .official:
             guard sessionToken != nil else { return false }
             if let status = officialStatus {
-                return status.available && status.remainingToday > 0
+                return status.available && (status.isUnlimited || (status.remainingToday ?? 0) > 0)
             }
             return true
         case .custom:
@@ -287,7 +287,10 @@ final class ModelSetup: ObservableObject {
                 if !status.available {
                     return "服务端暂未开启，可切换自定义或端侧模型"
                 }
-                return "今日剩余 \(status.remainingToday) / \(status.dailyLimit) 次"
+                if status.isUnlimited {
+                    return "管理员不限次 · 今日已用 \(status.usedToday) 次"
+                }
+                return "今日剩余 \(status.remainingToday ?? 0) / \(status.dailyLimit) 次"
             }
             return "免费试用 · 每日自动重置额度"
         case .custom:
@@ -307,9 +310,9 @@ final class ModelSetup: ObservableObject {
                 if !status.available {
                     return "官方试用模型暂未开启，请切换到自定义模型或端侧模型。"
                 }
-                if status.remainingToday <= 0 {
+                if !status.isUnlimited && (status.remainingToday ?? 0) <= 0 {
                     return status.isGuest
-                        ? "访客今日免费试用额度已用完，升级正式账号可享每日 20 次，或切换端侧/自定义模型。"
+                        ? "访客今日免费试用额度已用完，升级正式账号可享每日 30 次，或切换端侧/自定义模型。"
                         : "今日官方模型额度已用完，明日零点重置，也可切换端侧或自定义模型。"
                 }
             }
@@ -445,6 +448,8 @@ final class ModelSetup: ObservableObject {
                 officialStatus = OfficialAIStatusDTO(
                     available: true,
                     modelName: response.modelName,
+                    role: officialStatus?.role,
+                    unlimited: response.usage.unlimited ?? officialStatus?.unlimited,
                     dailyLimit: response.usage.dailyLimit,
                     usedToday: response.usage.usedToday,
                     remainingToday: response.usage.remainingToday,
