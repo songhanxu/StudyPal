@@ -4,6 +4,7 @@ set -euo pipefail
 mkdir -p data
 chmod 700 data
 test -f .env || install -m 600 .env.example .env
+docker network inspect app_gateway >/dev/null 2>&1 || docker network create app_gateway
 
 docker compose build
 docker compose up -d

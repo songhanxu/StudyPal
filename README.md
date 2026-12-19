@@ -10,14 +10,14 @@
   - 账号注册、密码登录、访客会话、访客升级正式账号、退出登录与注销账号均由服务端验证；密码采用随机 16 字节 salt + `scrypt` 哈希 + 常量时间比对，客户端**绝不存储密码**。
   - 会话采用 32 字节随机不透明 Bearer Token（服务端仅存 SHA-256 哈希，可随时吊销），客户端保存在 **iOS Keychain**。
   - 严格按 `owner_id` 隔离各账号的学习空间、导入资料与间隔复习进度；支持跨设备云端同步 + 手机本地 SQLite 离线缓存。
-- **腾讯云部署**：已内置 `Dockerfile`、`compose.yaml`、`.env.example` 与 `ops/deploy.sh`（默认绑定 `127.0.0.1:8788`，可与 WiseInvest / Wayfinder 共享同台服务器与 Nginx）。
+- **腾讯云部署**：已内置 `Dockerfile`、`compose.yaml`、`.env.example` 与 `ops/deploy.sh`（服务器目录 `/root/StudyPal`，默认绑定 `127.0.0.1:8788` 并接入共享 Docker 网络 `app_gateway`，与 `/root/WiseInvest`、`/root/Wayfinder` 同级共存）。
 
 ```bash
 # 本地启动服务端 & 运行测试
 npm test
 npm start
 
-# 腾讯云服务器部署（例如 /srv/studypal）
+# 腾讯云服务器部署（/root/StudyPal）
 bash ops/deploy.sh
 ```
 
