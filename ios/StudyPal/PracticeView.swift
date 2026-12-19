@@ -10,6 +10,7 @@ struct PracticeView: View {
     @EnvironmentObject private var study: StudyStore
     @State private var round: PracticeRound?
     @State private var showCreatePack = false
+    @State private var showTopicQuizGenerator = false
     @State private var showDocGenerator = false
 
     var body: some View {
@@ -17,6 +18,45 @@ struct PracticeView: View {
         let dueQuestions = study.dueReviewQuestions
         NavigationStack {
             List {
+                Section {
+                    Button {
+                        showTopicQuizGenerator = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: "sparkles")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("AI 定制专项练习")
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Text("无需导入资料，按「\(study.activePack.title)」主题随时生成互动练习")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    NavigationLink {
+                        CoachChatView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: "bubble.left.and.bubble.right.fill")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(study.activePack.mode.chatTitle)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Text(study.activePack.mode.chatSubtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } header: {
+                    Text("互动训练 · \(study.activePack.title)")
+                }
+
                 Section {
                     Button {
                         round = PracticeRound(title: "今日间隔复习", questions: dueQuestions)
@@ -50,9 +90,9 @@ struct PracticeView: View {
                     }
                     .disabled(study.mistakes.isEmpty)
                 } header: {
-                    Text(study.activePack.title)
+                    Text("记忆巩固")
                 } footer: {
-                    Text("先思考或口述回答，再对照解析按「忘了 / 模糊 / 已掌握」自评，系统自动安排下次复习时间。")
+                    Text("作答后可让 AI 点评追问，并按「忘了 / 模糊 / 已掌握」自评，系统自动安排下次复习时间。")
                 }
 
                 if !study.interviewQuestions.isEmpty {
@@ -76,12 +116,17 @@ struct PracticeView: View {
                     }
                 }
 
-                Section("专题题库") {
+                Section(study.activePack.mode.quizSectionTitle) {
                     if study.chapters.isEmpty {
+                        Button {
+                            showTopicQuizGenerator = true
+                        } label: {
+                            Label("让 AI 为「\(study.activePack.title)」生成第一组练习", systemImage: "sparkles")
+                        }
                         Button {
                             showDocGenerator = true
                         } label: {
-                            Label("导入学习资料，让端侧 AI 自动出题", systemImage: "doc.badge.plus")
+                            Label("或导入个人资料生成自测题", systemImage: "doc.badge.plus")
                         }
                     } else {
                         ForEach(study.chapters) { chapter in
@@ -97,6 +142,11 @@ struct PracticeView: View {
                             }
                             .disabled(chapter.questions.isEmpty)
                         }
+                        Button {
+                            showDocGenerator = true
+                        } label: {
+                            Label("导入个人资料补充练习（可选）", systemImage: "doc.badge.plus")
+                        }
                     }
                 }
             }
@@ -111,6 +161,11 @@ struct PracticeView: View {
             }
             .sheet(isPresented: $showCreatePack) {
                 CreateStudyPackSheet()
+            }
+            .sheet(isPresented: $showTopicQuizGenerator) {
+                TopicQuizGeneratorSheet { generatedRound in
+                    round = generatedRound
+                }
             }
             .sheet(isPresented: $showDocGenerator) {
                 NavigationStack { DocumentQuizGeneratorView() }

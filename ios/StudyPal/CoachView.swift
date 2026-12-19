@@ -8,6 +8,8 @@ struct CoachView: View {
     @State private var request: CoachRequest?
     @State private var archivedInterview: InterviewRecord?
     @State private var showCreatePack = false
+    @State private var showCourseGenerator = false
+    @State private var showTopicQuizGenerator = false
 
     var body: some View {
         NavigationStack {
@@ -45,14 +47,46 @@ struct CoachView: View {
 
                 Section {
                     NavigationLink {
-                        DocumentQuizGeneratorView()
+                        CoachChatView()
                     } label: {
-                        Label("导入资料生成课程与自测题", systemImage: "doc.text.magnifyingglass")
+                        HStack(spacing: 12) {
+                            IconTile(symbol: "bubble.left.and.bubble.right.fill")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(study.activePack.mode.chatTitle)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Text(study.activePack.mode.chatSubtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } header: {
+                    Text("实时陪练 · \(study.activePack.title)")
+                }
+
+                Section {
+                    Button {
+                        showCourseGenerator = true
+                    } label: {
+                        Label("AI 按课时生成课程与练习", systemImage: "wand.and.stars")
+                    }
+                    Button {
+                        showTopicQuizGenerator = true
+                    } label: {
+                        Label("AI 生成专项练习题", systemImage: "sparkles")
                     }
                     NavigationLink {
                         CoachInputView(mode: .explanation)
                     } label: {
                         Label("知识点精讲", systemImage: "lightbulb")
+                    }
+                    NavigationLink {
+                        DocumentQuizGeneratorView()
+                    } label: {
+                        Label("导入个人资料生成课程（可选）", systemImage: "doc.text.magnifyingglass")
                     }
                     Button {
                         request = .plan(mistakes: study.dueReviewQuestions.isEmpty ? study.mistakes : study.dueReviewQuestions, subject: study.activePack.title)
@@ -61,46 +95,48 @@ struct CoachView: View {
                     }
                     .disabled(study.mistakes.isEmpty && study.dueReviewQuestions.isEmpty)
                 } header: {
-                    Text("通用学习教练 · \(study.activePack.title)")
+                    Text("课程与学习工具")
                 } footer: {
-                    Text("在练习时输入或口述回答，可请 AI 按当前学科场景做费曼点评与深挖追问。")
+                    Text("所有 AI 功能都会自动适配「\(study.activePack.mode.displayName)」场景，无需局限于导入文档。")
                 }
 
-                Section(study.activePack.mode == .interview ? "求职面试专项" : "求职面试模式（可选）") {
-                    NavigationLink {
-                        CoachInputView(mode: .interview)
-                    } label: {
-                        Label("根据简历出面试题", systemImage: "person.text.rectangle")
-                    }
-                    if let state = generation.state {
-                        switch state {
-                        case .running, .failed:
-                            Button {
-                                showInterviewResult = true
-                            } label: {
-                                LabeledContent(generation.activeTitle, value: state.summary)
+                if study.activePack.mode == .interview {
+                    Section("求职面试专项") {
+                        NavigationLink {
+                            CoachInputView(mode: .interview)
+                        } label: {
+                            Label("根据简历出面试题", systemImage: "person.text.rectangle")
+                        }
+                        if let state = generation.state {
+                            switch state {
+                            case .running, .failed:
+                                Button {
+                                    showInterviewResult = true
+                                } label: {
+                                    LabeledContent(generation.activeTitle, value: state.summary)
+                                }
+                            case .succeeded:
+                                EmptyView()
                             }
-                        case .succeeded:
-                            EmptyView()
                         }
                     }
-                }
-                if !generation.history.isEmpty || generation.historySaveError != nil {
-                    Section("模拟面试记录（仅当前账号可见）") {
-                        ForEach(generation.history) { record in
-                            Button {
-                                archivedInterview = record
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(record.result.displayTitle)
-                                    Text(record.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
+                    if !generation.history.isEmpty || generation.historySaveError != nil {
+                        Section("模拟面试记录（仅当前账号可见）") {
+                            ForEach(generation.history) { record in
+                                Button {
+                                    archivedInterview = record
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(record.result.displayTitle)
+                                        Text(record.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
-                        }
-                        if let error = generation.historySaveError {
-                            Text(error).font(.footnote).foregroundStyle(.red)
+                            if let error = generation.historySaveError {
+                                Text(error).font(.footnote).foregroundStyle(.red)
+                            }
                         }
                     }
                 }
@@ -114,6 +150,12 @@ struct CoachView: View {
             .sheet(isPresented: $showCreatePack) {
                 CreateStudyPackSheet()
             }
+            .sheet(isPresented: $showCourseGenerator) {
+                CourseGeneratorSheet()
+            }
+            .sheet(isPresented: $showTopicQuizGenerator) {
+                TopicQuizGeneratorSheet()
+            }
             .sheet(isPresented: $showInterviewResult) {
                 NavigationStack { InterviewResultView() }
             }
@@ -122,6 +164,206 @@ struct CoachView: View {
             }
             .sheet(item: $request) { request in
                 NavigationStack { CoachResultView(request: request) }
+            }
+        }
+    }
+}
+
+// MARK: - Multi-Turn Adaptive AI Coach Chat
+
+struct CoachChatView: View {
+    @EnvironmentObject private var study: StudyStore
+    @EnvironmentObject private var ai: ModelSetup
+
+    @State private var messages: [CoachChatMessage] = []
+    @State private var draft = ""
+    @State private var isSending = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if messages.isEmpty {
+                            emptyWelcome
+                        } else {
+                            ForEach(messages) { msg in
+                                bubble(for: msg)
+                                    .id(msg.id)
+                            }
+                        }
+
+                        if isSending {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("AI 教练思考中…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(12)
+                            .background(Color.studyCard, in: RoundedRectangle(cornerRadius: 12))
+                            .id("typing")
+                        }
+
+                        if let errorMessage {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label(errorMessage, systemImage: "exclamationmark.circle")
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                                NavigationLink("切换或配置 AI 模型") { ModelSetupView() }
+                                    .font(.footnote)
+                            }
+                            .studyCard()
+                        }
+                    }
+                    .padding()
+                }
+                .background(Color.studyBackground)
+                .onChange(of: messages.count) { _, _ in
+                    if let last = messages.last {
+                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
+                }
+                .onChange(of: isSending) { _, sending in
+                    if sending {
+                        withAnimation { proxy.scrollTo("typing", anchor: .bottom) }
+                    }
+                }
+            }
+
+            Divider()
+
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("向「\(study.activePack.title)」教练提问或直接开始对话…", text: $draft, axis: .vertical)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.studyBackground, in: RoundedRectangle(cornerRadius: 16))
+                    .disabled(isSending)
+
+                Button {
+                    send(draft)
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(canSend ? Color.wechatInk : Color.secondary.opacity(0.4))
+                }
+                .disabled(!canSend)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.studyCard)
+        }
+        .navigationTitle(study.activePack.mode.chatTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !messages.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("清空") {
+                        messages.removeAll()
+                        errorMessage = nil
+                    }
+                    .disabled(isSending)
+                }
+            }
+        }
+    }
+
+    private var canSend: Bool {
+        !isSending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var emptyWelcome: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            IconTile(symbol: study.activePack.icon)
+            Text("欢迎来到「\(study.activePack.title)」陪练室")
+                .font(.headline)
+            Text(study.activePack.mode.chatSubtitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("试试这样开始：")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(study.activePack.mode.chatStarters, id: \.self) { starter in
+                    Button {
+                        send(starter)
+                    } label: {
+                        HStack {
+                            Text(starter)
+                                .font(.subheadline)
+                                .multilineTextAlignment(.leading)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption)
+                                .foregroundStyle(Color.wechatInk)
+                        }
+                        .padding(12)
+                        .background(Color.studyBackground, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSending)
+                }
+            }
+
+            Text(ai.privacyNotice)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .studyCard()
+    }
+
+    private func bubble(for message: CoachChatMessage) -> some View {
+        HStack {
+            if message.role == .user { Spacer(minLength: 40) }
+            Text(message.text)
+                .textSelection(.enabled)
+                .font(.body)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(
+                    message.role == .user ? Color.wechat.opacity(0.24) : Color.studyCard,
+                    in: RoundedRectangle(cornerRadius: 14)
+                )
+            if message.role == .assistant { Spacer(minLength: 40) }
+        }
+    }
+
+    private func send(_ rawText: String) {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSending else { return }
+        guard ai.isReady else {
+            errorMessage = ai.setupHint
+            return
+        }
+
+        let history = messages
+        messages.append(CoachChatMessage(role: .user, text: text))
+        draft = ""
+        errorMessage = nil
+        isSending = true
+
+        let req = CoachRequest.freeChat(
+            subject: study.activePack.title,
+            mode: study.activePack.mode,
+            history: history,
+            userMessage: text
+        )
+        Task {
+            do {
+                let reply = try await ai.generate(req)
+                await MainActor.run {
+                    messages.append(CoachChatMessage(role: .assistant, text: reply))
+                    isSending = false
+                }
+            } catch {
+                await MainActor.run {
+                    errorMessage = error.localizedDescription
+                    isSending = false
+                }
             }
         }
     }

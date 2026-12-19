@@ -507,6 +507,151 @@ final class StudyStore: ObservableObject {
         reloadActivePackState()
     }
 
+    /// Saves an AI-generated multi-lesson course plan (with sections & per-lesson quiz questions) into the target/active pack.
+    func saveGeneratedCoursePlan(_ plan: GeneratedCoursePlan, into packID: String? = nil) {
+        guard let userID = currentUserID else { return }
+        var targetPack: StudyPack
+        if let packID, let found = packs.first(where: { $0.id == packID }) {
+            targetPack = found
+        } else {
+            targetPack = activePack
+        }
+        if targetPack.isBuiltInTrial {
+            let title = plan.trackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let created = createPack(
+                title: title.isEmpty ? "AI 定制课程" : title,
+                subtitle: "由 AI 自动规划生成",
+                mode: .general
+            ) else { return }
+            targetPack = created
+        }
+
+        let batchID = UUID().uuidString.prefix(6)
+        var newCourseChapters: [CourseChapter] = []
+        var newQuizChapters: [Chapter] = []
+
+        for (lessonIdx, lesson) in plan.lessons.enumerated() {
+            let cid = "ai-\(batchID)-l\(lessonIdx + 1)"
+            let sections = lesson.sections.enumerated().map { sIdx, sec in
+                CourseChapter.Section(
+                    title: sec.title.isEmpty ? "第 \(sIdx + 1) 节" : sec.title,
+                    explanation: sec.explanation,
+                    example: sec.example,
+                    code: nil,
+                    topics: nil,
+                    details: nil,
+                    takeaway: sec.takeaway?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? sec.takeaway : nil
+                )
+            }
+            let fallbackSection = CourseChapter.Section(
+                title: "核心精讲",
+                explanation: lesson.summary,
+                example: "",
+                code: nil,
+                topics: nil,
+                details: nil,
+                takeaway: nil
+            )
+            let courseChapter = CourseChapter(
+                id: cid,
+                title: lesson.title.isEmpty ? "第 \(lessonIdx + 1) 课" : lesson.title,
+                icon: targetPack.icon,
+                summary: lesson.summary,
+                sections: sections.isEmpty ? [fallbackSection] : sections,
+                exercise: (lesson.exercise?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? lesson.exercise!
+                    : "合上笔记，用自己的话复述本课核心要点并完成配套练习。",
+                criteria: (lesson.criteria?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? lesson.criteria!
+                    : "能够清晰表达本课要点，并独立完成全部课后练习题。",
+                reference: nil,
+                nowcoderIDs: nil
+            )
+            newCourseChapters.append(courseChapter)
+
+            if let items = lesson.questions, !items.isEmpty {
+                let qs = items.enumerated().map { qIdx, item in
+                    Question(
+                        id: "\(cid)-q\(qIdx + 1)",
+                        title: item.title.isEmpty ? "练习 \(qIdx + 1)" : item.title,
+                        prompt: item.prompt,
+                        focus: item.focus,
+                        answer: item.answer,
+                        followUp: item.followUp,
+                        interview: nil
+                    )
+                }
+                newQuizChapters.append(
+                    Chapter(
+                        id: cid,
+                        title: courseChapter.title,
+                        icon: targetPack.icon,
+                        summary: lesson.summary,
+                        questions: qs
+                    )
+                )
+            }
+        }
+
+        let trackTitle = plan.trackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let track = CourseTrack(
+            id: "track-\(batchID)",
+            title: trackTitle.isEmpty ? "\(targetPack.title) · AI 课程" : trackTitle,
+            chapters: newCourseChapters
+        )
+        targetPack.tracks.append(track)
+        targetPack.chapters.append(contentsOf: newQuizChapters)
+        targetPack.updatedAt = Date()
+
+        saveCustomPackToDB(targetPack, ownerID: userID)
+        loadPacks(for: userID)
+        activePackID = targetPack.id
+        reloadActivePackState()
+    }
+
+    /// Saves an AI-generated topic quiz set into the active pack and returns the newly created Chapter.
+    @discardableResult
+    func saveGeneratedTopicQuiz(_ quiz: GeneratedTopicQuiz) -> Chapter? {
+        guard let userID = currentUserID else { return nil }
+        var targetPack = activePack
+        if targetPack.isBuiltInTrial {
+            let title = quiz.chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let created = createPack(
+                title: title.isEmpty ? "AI 专项练习" : title,
+                subtitle: "由 AI 自动生成",
+                mode: .general
+            ) else { return nil }
+            targetPack = created
+        }
+
+        let cid = "quiz-\(UUID().uuidString.prefix(8))"
+        let questions = quiz.questions.enumerated().map { idx, item in
+            Question(
+                id: "\(cid)-q\(idx + 1)",
+                title: item.title.isEmpty ? "练习 \(idx + 1)" : item.title,
+                prompt: item.prompt,
+                focus: item.focus,
+                answer: item.answer,
+                followUp: item.followUp,
+                interview: nil
+            )
+        }
+        let chapter = Chapter(
+            id: cid,
+            title: quiz.chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "AI 专项练习" : quiz.chapterTitle,
+            icon: targetPack.icon,
+            summary: quiz.summary,
+            questions: questions
+        )
+        targetPack.chapters.append(chapter)
+        targetPack.updatedAt = Date()
+
+        saveCustomPackToDB(targetPack, ownerID: userID)
+        loadPacks(for: userID)
+        reloadActivePackState()
+        return chapter
+    }
+
     // MARK: - Active Pack Computed Properties (Backward-Compatible API)
 
     var chapters: [Chapter] { activePack.chapters }

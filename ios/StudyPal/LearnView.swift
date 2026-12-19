@@ -9,6 +9,7 @@ struct LearnView: View {
     @EnvironmentObject private var study: StudyStore
     @State private var path: [LearnPage] = []
     @State private var showCreatePack = false
+    @State private var showCourseGenerator = false
     @State private var showDocGenerator = false
 
     var body: some View {
@@ -24,9 +25,21 @@ struct LearnView: View {
                     } else {
                         ForEach(study.courseTracks) { track in
                             VStack(alignment: .leading, spacing: 10) {
-                                Text(track.title)
-                                    .font(.headline)
-                                    .accessibilityAddTraits(.isHeader)
+                                HStack {
+                                    Text(track.title)
+                                        .font(.headline)
+                                        .accessibilityAddTraits(.isHeader)
+                                    Spacer()
+                                    if !study.activePack.isBuiltInTrial, track.id == study.courseTracks.first?.id {
+                                        Button {
+                                            showCourseGenerator = true
+                                        } label: {
+                                            Label("AI 加课", systemImage: "sparkles")
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(Color.wechatInk)
+                                        }
+                                    }
+                                }
                                 ForEach(track.chapters) { chapter in
                                     NavigationLink(value: LearnPage.contents(chapter.id)) {
                                         chapterRow(chapter)
@@ -51,6 +64,9 @@ struct LearnView: View {
             .sheet(isPresented: $showCreatePack) {
                 CreateStudyPackSheet()
             }
+            .sheet(isPresented: $showCourseGenerator) {
+                CourseGeneratorSheet()
+            }
             .sheet(isPresented: $showDocGenerator) {
                 NavigationStack { DocumentQuizGeneratorView() }
             }
@@ -61,7 +77,7 @@ struct LearnView: View {
         HStack(spacing: 10) {
             Image(systemName: "sparkles")
                 .foregroundStyle(Color.wechatInk)
-            Text("当前为内置「Agent 求职与面试」试用学习包。点击右上角可新建任意学科空间。")
+            Text("当前为内置「Agent 求职与面试」试用学习包。点击右上角可新建任意学科空间并由 AI 自动定制课程。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -72,15 +88,24 @@ struct LearnView: View {
 
     private var emptyCourseCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            IconTile(symbol: "doc.text.magnifyingglass")
-            Text("还没有课程章节").font(.headline)
-            Text("导入 PDF、DOCX、TXT 或粘贴学习笔记，端侧 AI 会自动提炼知识要点并生成自测题。")
+            IconTile(symbol: "sparkles")
+            Text("开始定制「\(study.activePack.title)」课程").font(.headline)
+            Text("选择想学的课时数、单课时长与当前水平，AI 自动为你规划完整课程和配套练习；也可以导入个人资料作为补充。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Button("导入资料并自动生成课程") {
-                showDocGenerator = true
+            Button("AI 按课时自动生成课程") {
+                showCourseGenerator = true
             }
             .buttonStyle(ActionButton())
+            Button {
+                showDocGenerator = true
+            } label: {
+                Label("或导入个人资料（PDF / DOCX / TXT）", systemImage: "doc.badge.plus")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.bordered)
         }
         .studyCard()
     }
@@ -88,7 +113,7 @@ struct LearnView: View {
     private var documentsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("我的资料库")
+                Text("个人资料库（可选补充）")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -104,8 +129,8 @@ struct LearnView: View {
                 HStack(spacing: 12) {
                     IconTile(symbol: "doc.badge.plus")
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("把笔记、教材或论文变成题库").font(.subheadline.weight(.medium))
-                        Text("支持 PDF / DOCX / TXT，纯本机解析与端侧出题")
+                        Text("有自己的笔记、教材或文档？").font(.subheadline.weight(.medium))
+                        Text("支持导入 PDF / DOCX / TXT，让 AI 提炼要点与自测题")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -224,6 +249,7 @@ struct LearnView: View {
 
 private struct CourseContents: View {
     let chapter: CourseChapter
+    @EnvironmentObject private var study: StudyStore
 
     var body: some View {
         List {
@@ -243,7 +269,7 @@ private struct CourseContents: View {
                     }
                 }
                 NavigationLink(value: LearnPage.article(chapter.id, chapter.practiceIndex)) {
-                    Label("章末实践与牛客练习", systemImage: "hammer")
+                    Label(study.activePack.isBuiltInTrial ? "章末实践与牛客练习" : "课后实践与配套练习", systemImage: "hammer")
                 }
             }
             if let reference = chapter.reference {
@@ -287,7 +313,9 @@ private struct CourseArticle: View {
                             articleBlock(details[part].title, text: details[part].text)
                         }
                     }
-                    articleBlock("工程案例", text: section.example)
+                    if !section.example.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        articleBlock(study.activePack.mode.exampleSectionTitle, text: section.example)
+                    }
                     if let code = section.code {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("实现示例").font(.title3.bold()).accessibilityAddTraits(.isHeader)
@@ -302,7 +330,7 @@ private struct CourseArticle: View {
                         }
                     }
                     if let takeaway = section.takeaway {
-                        articleBlock("面试里怎么讲", text: takeaway)
+                        articleBlock(study.activePack.mode.takeawaySectionTitle, text: takeaway)
                     }
                 } else {
                     articleBlock("动手实践", text: chapter.exercise)
@@ -349,8 +377,17 @@ private struct CourseArticle: View {
 
     @ViewBuilder
     private var relatedQuestions: some View {
+        let matchedChapter = study.chapters.first(where: { $0.id == chapter.id })
         let questions = study.courseQuestions(for: chapter)
-        if !questions.isEmpty {
+        if let matchedChapter, !matchedChapter.questions.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("本课配套练习").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Button("开始本课练习（\(matchedChapter.questions.count) 题）") {
+                    round = PracticeRound(title: chapter.title, questions: matchedChapter.questions)
+                }
+                .buttonStyle(ActionButton())
+            }
+        } else if !questions.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 Text("牛客对应题").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 ForEach(questions) { question in
