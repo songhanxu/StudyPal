@@ -11,6 +11,8 @@ services:
       PORT: "8788"
       DB_FILE: /srv/studypal/data/studypal.db
     read_only: true
+    tmpfs:
+      - /tmp
     security_opt:
       - no-new-privileges:true
     volumes:

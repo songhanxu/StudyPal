@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
 mkdir -p data
 chown -R 1000:1000 data
-chmod 700 data
+chmod 750 data
 test -f .env || install -m 600 .env.example .env
 
 if ! docker compose version >/dev/null 2>&1; then
@@ -20,7 +21,7 @@ docker compose version >/dev/null
 docker network inspect app_gateway >/dev/null 2>&1 || docker network create app_gateway
 
 docker compose build
-docker compose up -d
+docker compose up -d --force-recreate
 
 for i in $(seq 1 15); do
   if curl -fsS http://127.0.0.1:8788/health >/dev/null 2>&1; then
