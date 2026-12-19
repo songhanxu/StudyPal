@@ -7,8 +7,19 @@ extension Color {
             ? UIColor(red: 7 / 255, green: 193 / 255, blue: 96 / 255, alpha: 1)
             : UIColor(red: 0, green: 117 / 255, blue: 62 / 255, alpha: 1)
     })
+    static let alertRed = Color(red: 250 / 255, green: 81 / 255, blue: 81 / 255)
     static let studyBackground = Color(uiColor: .systemGroupedBackground)
     static let studyCard = Color(uiColor: .secondarySystemGroupedBackground)
+    static let chatBg = Color(UIColor {
+        $0.userInterfaceStyle == .dark
+            ? UIColor(red: 17 / 255, green: 17 / 255, blue: 17 / 255, alpha: 1)
+            : UIColor(red: 237 / 255, green: 237 / 255, blue: 237 / 255, alpha: 1)
+    })
+    static let chatCard = Color(UIColor {
+        $0.userInterfaceStyle == .dark
+            ? UIColor(red: 44 / 255, green: 44 / 255, blue: 46 / 255, alpha: 1)
+            : .white
+    })
 }
 
 extension View {

@@ -202,87 +202,78 @@ struct CoachView: View {
 struct CoachChatView: View {
     @EnvironmentObject private var study: StudyStore
     @EnvironmentObject private var ai: ModelSetup
+    @Environment(\.scenePhase) private var scenePhase
 
+    @StateObject private var speech = SpeechRecognizer()
     @State private var messages: [CoachChatMessage] = []
     @State private var draft = ""
     @State private var isSending = false
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if messages.isEmpty {
-                            emptyWelcome
-                        } else {
-                            ForEach(messages) { msg in
-                                bubble(for: msg)
-                                    .id(msg.id)
-                            }
-                        }
-
-                        if isSending {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text("AI 教练思考中…")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(12)
-                            .background(Color.studyCard, in: RoundedRectangle(cornerRadius: 12))
-                            .id("typing")
-                        }
-
-                        if let errorMessage {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label(errorMessage, systemImage: "exclamationmark.circle")
-                                    .font(.footnote)
-                                    .foregroundStyle(.red)
-                                NavigationLink("切换或配置 AI 模型") { ModelSetupView() }
-                                    .font(.footnote)
-                            }
-                            .studyCard()
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if messages.isEmpty {
+                        emptyWelcome
+                    } else {
+                        ForEach(messages) { msg in
+                            bubble(for: msg)
+                                .id(msg.id)
                         }
                     }
-                    .padding()
-                }
-                .background(Color.studyBackground)
-                .onChange(of: messages.count) { _, _ in
-                    if let last = messages.last {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+
+                    if isSending {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("AI 教练思考中…")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(12)
+                        .background(Color.chatCard, in: RoundedRectangle(cornerRadius: 12))
+                        .id("typing")
+                    }
+
+                    if let errorMessage {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(errorMessage, systemImage: "exclamationmark.circle")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                            NavigationLink("切换或配置 AI 模型") { ModelSetupView() }
+                                .font(.footnote)
+                        }
+                        .studyCard()
                     }
                 }
-                .onChange(of: isSending) { _, sending in
-                    if sending {
-                        withAnimation { proxy.scrollTo("typing", anchor: .bottom) }
-                    }
+                .padding()
+                .padding(.bottom, 12)
+            }
+            .background(Color.chatBg)
+            .scrollDismissesKeyboard(.interactively)
+            .dismissKeyboardOnTap()
+            .onChange(of: messages.count) { _, _ in
+                if let last = messages.last {
+                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                 }
             }
-
-            Divider()
-
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("向「\(study.activePack.title)」教练提问或直接开始对话…", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.studyBackground, in: RoundedRectangle(cornerRadius: 16))
-                    .disabled(isSending)
-
-                Button {
-                    send(draft)
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 30))
-                        .foregroundStyle(canSend ? Color.wechatInk : Color.secondary.opacity(0.4))
+            .onChange(of: isSending) { _, sending in
+                if sending {
+                    withAnimation { proxy.scrollTo("typing", anchor: .bottom) }
                 }
-                .disabled(!canSend)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color.studyCard)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ChatComposer(
+                placeholder: "向「\(study.activePack.title)」教练提问或直接开始对话…",
+                input: $draft,
+                busy: isSending,
+                speech: speech,
+                backgroundColor: .chatBg,
+                onSend: send
+            )
+        }
+        .toolbar(.hidden, for: .tabBar)
         .navigationTitle(study.activePack.mode.chatTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -296,10 +287,10 @@ struct CoachChatView: View {
                 }
             }
         }
-    }
-
-    private var canSend: Bool {
-        !isSending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        .onDisappear { speech.cancel() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { speech.cancel() }
+        }
     }
 
     private var emptyWelcome: some View {
@@ -405,6 +396,7 @@ private struct CoachInputView: View {
     @EnvironmentObject private var ai: ModelSetup
     @EnvironmentObject private var generation: InterviewGeneration
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var speech = SpeechRecognizer()
     @State private var input = ""
     @State private var request: CoachRequest?
     @State private var showImporter = false
@@ -416,86 +408,130 @@ private struct CoachInputView: View {
     private var text: String { interview ? generation.draft.resume : input }
 
     var body: some View {
-        Form {
+        Group {
             if interview {
-                Section {
-                    TextField("岗位名称（可选）", text: $generation.draft.role)
-                    documentButton(.job, filename: generation.draft.jobFilename)
-                    TextField("粘贴岗位职责、任职要求或业务背景", text: $generation.draft.jobDescription, axis: .vertical)
-                        .lineLimit(4...10)
-                        .disabled(importJob != nil)
-                } header: {
-                    Text("目标岗位")
-                } footer: {
-                    Text("岗位描述可选。提供具体职责和要求，AI 可以据此判断可能的面试重点。")
-                }
-                Section {
-                    documentButton(.resume, filename: generation.draft.resumeFilename)
-                    TextField("粘贴项目经历和技能", text: $generation.draft.resume, axis: .vertical)
-                        .lineLimit(8...15)
-                        .disabled(importJob != nil)
-                } header: {
-                    Text("简历正文")
-                } footer: {
-                    Text("支持 PDF、DOCX 和 TXT。导入会替换对应正文，可编辑后再提交。")
-                }
+                interviewForm
             } else {
-                Section("想学的知识点（\(study.activePack.title)）") {
-                    TextField("输入任意概念，例如：进程调度、英语从句、或 Agent 记忆", text: $input, axis: .vertical)
-                        .lineLimit(3...8)
-                }
-            }
-            Section {
-                Button(interview ? "生成面试题" : "查看讲解") {
-                    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let target = generation.draft.role.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let next: CoachRequest = interview
-                        ? .interview(resume: clean, role: target, jobDescription: generation.draft.jobDescription.trimmingCharacters(in: .whitespacesAndNewlines))
-                        : .explain(topic: clean, subject: study.activePack.title, mode: study.activePack.mode)
-                    guard next.input.count <= LocalModel.maxInputCharacters else {
-                        inputError = interview ? "岗位描述与简历合计超过 18,000 字符，请精简后再继续。"
-                                               : "内容超过 18,000 字符，请精简后再继续。"
-                        return
-                    }
-                    inputError = nil
-                    if interview {
-                        guard ai.isReady else {
-                            inputError = ai.setupHint
-                            return
-                        }
-                        generation.start(next, using: ai)
-                        dismiss()
-                    } else {
-                        request = next
-                    }
-                }
-                .disabled(importJob != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                          || (interview && generation.isRunning))
-                if interview && generation.isRunning {
-                    Button("返回 AI 教练查看进度") { dismiss() }
-                }
-                if interview && !ai.isReady {
-                    NavigationLink("AI 模型设置") { ModelSetupView() }
-                }
-                if let inputError {
-                    Text(inputError).font(.footnote).foregroundStyle(.red)
-                }
-                if interview, let saveError = generation.draftSaveError {
-                    Text(saveError).font(.footnote).foregroundStyle(.red)
-                }
-            } footer: {
-                Text(ai.privacyNotice)
+                explanationComposerView
             }
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: ResumeDocument.allowedTypes, onCompletion: importDocument)
         .onDisappear {
             importJob?.cancel()
             importJob = nil
+            speech.cancel()
         }
         .navigationTitle(interview ? "简历出题" : "知识点讲解")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $request) { request in
             NavigationStack { CoachResultView(request: request) }
+        }
+    }
+
+    private var explanationComposerView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                IconTile(symbol: "lightbulb")
+                Text("想学什么知识点？")
+                    .font(.headline)
+                Text("针对「\(study.activePack.title)」输入或按住说出任意概念，AI 将给出直观定义、贴近实际的例子、常见误区及随堂小练习。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if let inputError {
+                    Text(inputError).font(.footnote).foregroundStyle(.red)
+                }
+                Text(ai.privacyNotice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .studyCard()
+            .padding()
+        }
+        .background(Color.chatBg)
+        .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ChatComposer(
+                placeholder: "输入或说出想学的知识点…",
+                input: $input,
+                speech: speech,
+                backgroundColor: .chatBg
+            ) { submitted in
+                let clean = submitted.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty else { return }
+                let next = CoachRequest.explain(topic: clean, subject: study.activePack.title, mode: study.activePack.mode)
+                guard next.input.count <= LocalModel.maxInputCharacters else {
+                    inputError = "内容超过 18,000 字符，请精简后再继续。"
+                    return
+                }
+                inputError = nil
+                input = ""
+                request = next
+            }
+        }
+        .toolbar(.hidden, for: .tabBar)
+    }
+
+    private var interviewForm: some View {
+        Form {
+            Section {
+                TextField("岗位名称（可选）", text: $generation.draft.role)
+                documentButton(.job, filename: generation.draft.jobFilename)
+                TextField("粘贴岗位职责、任职要求或业务背景", text: $generation.draft.jobDescription, axis: .vertical)
+                    .lineLimit(4...10)
+                    .disabled(importJob != nil)
+            } header: {
+                Text("目标岗位")
+            } footer: {
+                Text("岗位描述可选。提供具体职责和要求，AI 可以据此判断可能的面试重点。")
+            }
+            Section {
+                documentButton(.resume, filename: generation.draft.resumeFilename)
+                TextField("粘贴项目经历和技能", text: $generation.draft.resume, axis: .vertical)
+                    .lineLimit(8...15)
+                    .disabled(importJob != nil)
+            } header: {
+                Text("简历正文")
+            } footer: {
+                Text("支持 PDF、DOCX 和 TXT。导入会替换对应正文，可编辑后再提交。")
+            }
+            Section {
+                Button("生成面试题") {
+                    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let target = generation.draft.role.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let next: CoachRequest = .interview(
+                        resume: clean,
+                        role: target,
+                        jobDescription: generation.draft.jobDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                    )
+                    guard next.input.count <= LocalModel.maxInputCharacters else {
+                        inputError = "岗位描述与简历合计超过 18,000 字符，请精简后再继续。"
+                        return
+                    }
+                    inputError = nil
+                    guard ai.isReady else {
+                        inputError = ai.setupHint
+                        return
+                    }
+                    generation.start(next, using: ai)
+                    dismiss()
+                }
+                .disabled(importJob != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || generation.isRunning)
+                if generation.isRunning {
+                    Button("返回 AI 教练查看进度") { dismiss() }
+                }
+                if !ai.isReady {
+                    NavigationLink("AI 模型设置") { ModelSetupView() }
+                }
+                if let inputError {
+                    Text(inputError).font(.footnote).foregroundStyle(.red)
+                }
+                if let saveError = generation.draftSaveError {
+                    Text(saveError).font(.footnote).foregroundStyle(.red)
+                }
+            } footer: {
+                Text(ai.privacyNotice)
+            }
         }
     }
 

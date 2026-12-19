@@ -257,23 +257,28 @@ struct PracticeRoundView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var answerFocused: Bool
-    @StateObject private var dictation = AnswerDictation()
+    @StateObject private var speech = SpeechRecognizer()
     @State private var index = 0
     @State private var roundMarks: [String: Bool] = [:]
     @State private var deletedCount = 0
     @State private var showDeleteConfirmation = false
     @State private var revealed = false
     @State private var draft = ""
+    @State private var submittedAnswer = ""
     @State private var review: ReviewState?
     @State private var reviewJob: Task<Void, Never>?
     @State private var followUps: [(question: String, reply: ReviewReply)] = []
     @State private var followUpError: String?
 
+    private var currentQuestion: Question? {
+        round.questions.indices.contains(index) ? round.questions[index] : nil
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if index < round.questions.count {
-                    questionView(round.questions[index])
+                if let question = currentQuestion {
+                    questionView(question)
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         IconTile(symbol: "checkmark.seal")
@@ -297,10 +302,29 @@ struct PracticeRoundView: View {
                 }
             }
             .padding()
+            .padding(.bottom, 12)
         }
         .id(index)
         .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
         .background(Color.studyBackground)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let question = currentQuestion, question.interview?.isStandalone != false {
+                ChatComposer(
+                    placeholder: "轻点输入或按住口述你的回答…",
+                    input: $draft,
+                    busy: reviewJob != nil,
+                    speech: speech,
+                    backgroundColor: .studyBackground
+                ) { text in
+                    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !clean.isEmpty else { return }
+                    submittedAnswer = clean
+                    draft = ""
+                    startReview(question, answer: clean)
+                }
+            }
+        }
         .navigationTitle(round.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -313,12 +337,11 @@ struct PracticeRoundView: View {
             Text("删除后将跳到下一题。你可以在「我的 → 已删除牛客题」恢复。")
         }
         .onDisappear {
-            dictation.cancel()
+            speech.cancel()
             resetReview()
         }
-        .onChange(of: draft) { _, _ in resetReview() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { dictation.cancel() }
+            if phase == .background { speech.cancel() }
         }
     }
 
@@ -339,8 +362,15 @@ struct PracticeRoundView: View {
             }
         }
         .studyCard()
-        if question.interview?.isStandalone != false {
-            answerComposer
+        if !submittedAnswer.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("我的作答")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(submittedAnswer)
+                    .textSelection(.enabled)
+            }
+            .studyCard()
         }
 
         questionActions(for: question)
@@ -366,7 +396,6 @@ struct PracticeRoundView: View {
                 actionButtons(for: question)
             }
         }
-        .disabled(dictation.phase != .idle)
     }
 
     @ViewBuilder
@@ -460,55 +489,13 @@ struct PracticeRoundView: View {
         .studyCard()
     }
 
-    private var answerComposer: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextField("输入或口述你的回答（可选）", text: $draft, axis: .vertical)
-                .lineLimit(3...7)
-                .focused($answerFocused)
-            Divider()
-            switch dictation.phase {
-            case .idle:
-                Button {
-                    answerFocused = false
-                    Task {
-                        await dictation.start { text in
-                            if !draft.isEmpty { draft += "\n" }
-                            draft += text
-                        }
-                    }
-                } label: {
-                    Label("语音作答", systemImage: "mic")
-                }
-            case .authorizing:
-                ProgressView("正在获取语音权限")
-            case .recording:
-                HStack {
-                    Button {
-                        dictation.finish()
-                    } label: {
-                        Label("结束录音", systemImage: "stop.circle.fill")
-                            .foregroundStyle(.red)
-                    }
-                    Spacer()
-                    Button("取消") { dictation.cancel() }
-                }
-            case .finishing:
-                ProgressView("正在完成转写")
-            }
-            if !dictation.transcript.isEmpty {
-                Text(dictation.transcript).foregroundStyle(.secondary)
-            }
-            if let error = dictation.error {
-                Text(error).font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-        .studyCard()
-    }
-
     private func reviewButton(for question: Question) -> some View {
-        let answer = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let answer = (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? submittedAnswer : draft)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         return Button {
             answerFocused = false
+            submittedAnswer = answer
+            draft = ""
             startReview(question, answer: answer)
         } label: {
             Label("AI 解析我的回答", systemImage: "sparkles")
@@ -582,7 +569,7 @@ struct PracticeRoundView: View {
         followUpError = nil
         let request = CoachRequest.answerFollowUp(
             original: question.prompt,
-            candidateAnswer: draft,
+            candidateAnswer: submittedAnswer.isEmpty ? draft : submittedAnswer,
             question: prompt,
             previous: followUps.map { ($0.question, $0.reply.answer) }
         )
@@ -662,8 +649,9 @@ struct PracticeRoundView: View {
     private func advance() {
         answerFocused = false
         resetReview()
-        dictation.cancel()
+        speech.cancel()
         draft = ""
+        submittedAnswer = ""
         revealed = false
         index += 1
     }
