@@ -2,6 +2,7 @@
 set -euo pipefail
 
 mkdir -p data
+chown -R 1000:1000 data
 chmod 700 data
 test -f .env || install -m 600 .env.example .env
 
