@@ -113,6 +113,16 @@ final class StudyStore: ObservableObject {
     @Published private(set) var latestGeneratedQuizChapterByPack: [String: Chapter] = [:]
     private var courseGenerationTasks: [String: Task<Void, Never>] = [:]
     private var quizGenerationTasks: [String: Task<Void, Never>] = [:]
+    private var conversations: [String: CoachConversation] = [:]
+
+    func conversation(for packID: String) -> CoachConversation? {
+        guard let ownerID = currentUserID else { return nil }
+        if let existing = conversations[packID] { return existing }
+        let chat = CoachConversation(db: db, ownerID: ownerID, packID: packID)
+        conversations[packID] = chat
+        return chat
+    }
+
     private var interviewByID: [String: Question] = [:]
 
     init(chapters: [Chapter],
@@ -136,6 +146,8 @@ final class StudyStore: ObservableObject {
         currentUserID = userID
         sessionToken = token
         if userChanged {
+            for chat in conversations.values { chat.cancel() }
+            conversations.removeAll()
             cancelAllBackgroundGenerations()
         }
         guard let userID, !userID.isEmpty else {
@@ -303,6 +315,8 @@ final class StudyStore: ObservableObject {
 
     func deletePack(_ packID: String) {
         guard let userID = currentUserID, packID != StudyPack.builtInAgentTrialID else { return }
+        conversations.removeValue(forKey: packID)?.cancel()
+        try? CoachConversation.eraseHistory(db: db, ownerID: userID, packID: packID)
         try? db.run("DELETE FROM study_packs WHERE owner_id = ? AND id = ?;") { stmt in
             SQLiteDatabase.bindText(stmt, 1, userID)
             SQLiteDatabase.bindText(stmt, 2, packID)

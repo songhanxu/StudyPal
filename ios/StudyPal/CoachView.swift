@@ -201,14 +201,24 @@ struct CoachView: View {
 
 struct CoachChatView: View {
     @EnvironmentObject private var study: StudyStore
+    var body: some View {
+        if let chat = study.conversation(for: study.activePack.id) {
+            CoachChatThread(chat: chat).id(ObjectIdentifier(chat))
+        }
+    }
+}
+
+private struct CoachChatThread: View {
+    @ObservedObject var chat: CoachConversation
+    @EnvironmentObject private var study: StudyStore
     @EnvironmentObject private var ai: ModelSetup
     @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var speech = SpeechRecognizer()
-    @State private var messages: [CoachChatMessage] = []
+    private var messages: [CoachChatMessage] { chat.messages }
     @State private var draft = ""
-    @State private var isSending = false
-    @State private var errorMessage: String?
+    private var isSending: Bool { chat.isSending }
+    @State private var confirmClear = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -235,7 +245,7 @@ struct CoachChatView: View {
                         .id("typing")
                     }
 
-                    if let errorMessage {
+                    if let errorMessage = chat.errorMessage {
                         VStack(alignment: .leading, spacing: 8) {
                             Label(errorMessage, systemImage: "exclamationmark.circle")
                                 .font(.footnote)
@@ -252,6 +262,10 @@ struct CoachChatView: View {
             .background(Color.chatBg)
             .scrollDismissesKeyboard(.interactively)
             .dismissKeyboardOnTap()
+            .onAppear {
+                if isSending { proxy.scrollTo("typing", anchor: .bottom) }
+                else if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+            }
             .onChange(of: messages.count) { _, _ in
                 if let last = messages.last {
                     withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -279,13 +293,15 @@ struct CoachChatView: View {
         .toolbar {
             if !messages.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("清空") {
-                        messages.removeAll()
-                        errorMessage = nil
-                    }
-                    .disabled(isSending)
+                    Button("清空") { confirmClear = true }
                 }
             }
+        }
+        .alert("清空当前对话？", isPresented: $confirmClear) {
+            Button("取消", role: .cancel) {}
+            Button("清空", role: .destructive) { chat.clear() }
+        } message: {
+            Text("将删除本机「\(study.activePack.title)」的陪练聊天记录，其他学习空间不受影响。")
         }
         .onDisappear { speech.cancel() }
         .onChange(of: scenePhase) { _, phase in
@@ -328,6 +344,9 @@ struct CoachChatView: View {
                 }
             }
 
+            Text("对话按学习空间保存在本机，可在右上角清空。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Text(ai.privacyNotice)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -338,7 +357,13 @@ struct CoachChatView: View {
     private func bubble(for message: CoachChatMessage) -> some View {
         HStack {
             if message.role == .user { Spacer(minLength: 40) }
-            Text(message.text)
+            Group {
+                if message.role == .assistant {
+                    CoachMarkdown(message.text)
+                } else {
+                    Text(verbatim: message.text)
+                }
+            }
                 .textSelection(.enabled)
                 .font(.body)
                 .padding(.horizontal, 14)
@@ -355,35 +380,19 @@ struct CoachChatView: View {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending else { return }
         guard ai.isReady else {
-            errorMessage = ai.setupHint
+            chat.errorMessage = ai.setupHint
             return
         }
-
-        let history = messages
-        messages.append(CoachChatMessage(role: .user, text: text))
-        draft = ""
-        errorMessage = nil
-        isSending = true
 
         let req = CoachRequest.freeChat(
             subject: study.activePack.title,
             mode: study.activePack.mode,
-            history: history,
+            history: messages,
             userMessage: text
         )
-        Task {
-            do {
-                let reply = try await ai.generate(req)
-                await MainActor.run {
-                    messages.append(CoachChatMessage(role: .assistant, text: reply))
-                    isSending = false
-                }
-            } catch {
-                await MainActor.run {
-                    errorMessage = error.localizedDescription
-                    isSending = false
-                }
-            }
+        let model = ai
+        if chat.send(text, generate: { try await model.generate(req) }) {
+            draft = ""
         }
     }
 }
@@ -596,7 +605,7 @@ struct CoachResultView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let output {
-                    Text(output).textSelection(.enabled).studyCard()
+                    CoachMarkdown(output).studyCard()
                     ShareLink(item: output) { Label("分享结果", systemImage: "square.and.arrow.up") }
                 } else if job != nil {
                     ProgressView("正在生成…").studyCard()

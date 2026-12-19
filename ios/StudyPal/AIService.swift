@@ -8,11 +8,17 @@ enum CourseDifficulty: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-struct CoachChatMessage: Identifiable, Equatable {
-    enum Role { case user, assistant }
-    let id = UUID()
+struct CoachChatMessage: Identifiable, Equatable, Codable {
+    enum Role: String, Codable { case user, assistant }
+    let id: UUID
     let role: Role
     let text: String
+
+    init(role: Role, text: String) {
+        self.id = UUID()
+        self.role = role
+        self.text = text
+    }
 }
 
 struct CoachRequest: Identifiable {
