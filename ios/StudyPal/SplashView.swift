@@ -2,48 +2,57 @@ import SwiftUI
 
 struct SplashView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var bookIn = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var started = false
+    let onFinished: () -> Void
     @State private var progress: CGFloat = 0
     @State private var textIn = false
 
     var body: some View {
         ZStack {
-            Color("LaunchBackground").ignoresSafeArea()
-            VStack(spacing: 28) {
-                BookFlipMark(progress: progress)
-                    .frame(width: 140, height: 176)
-                    .frame(height: 96) // 给抬起的书页留出画布，保持落定后的排版。
-                    .scaleEffect(bookIn ? 1 : 0.92)
-                    .opacity(bookIn ? 1 : 0)
-
-                VStack(spacing: 6) {
-                    Text("学伴")
-                        .font(.system(size: 30, weight: .semibold))
-                        .tracking(6)
-                    Text("懂你的 AI 学习教练")
-                        .font(.subheadline)
-                        .opacity(0.85)
+            Color("LaunchBackground")
+            // Keep the book aligned with LaunchScreen.storyboard regardless of text size.
+            BookFlipMark(progress: progress)
+                .frame(width: 140, height: 176)
+                .overlay(alignment: .top) {
+                    VStack(spacing: 6) {
+                        Text("学伴")
+                            .font(.system(size: 30, weight: .semibold))
+                            .tracking(6)
+                        Text("懂你的 AI 学习教练")
+                            .font(.subheadline)
+                            .opacity(0.85)
+                    }
+                    .fixedSize()
+                    .foregroundStyle(.white)
+                    .opacity(textIn ? 1 : 0)
+                    .offset(y: textIn ? 164 : 172)
                 }
-                .foregroundStyle(.white)
-                .opacity(textIn ? 1 : 0)
-                .offset(y: textIn ? 0 : 8)
-            }
-            .offset(y: -24)
+                .offset(y: -58)
         }
+        .ignoresSafeArea()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("学伴，懂你的 AI 学习教练")
-        .onAppear(perform: play)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            // The system launch screen can still cover the first SwiftUI frame.
+            guard phase == .active, !started else { return }
+            started = true
+            play()
+        }
     }
 
     private func play() {
         guard !reduceMotion else {
-            bookIn = true
             textIn = true
+            onFinished()
             return
         }
-        withAnimation(.easeOut(duration: 0.22)) { bookIn = true }
-        withAnimation(.linear(duration: 0.90).delay(0.12)) { progress = 1 }
-        withAnimation(.easeOut(duration: 0.4).delay(0.70)) { textIn = true }
+        withAnimation(.linear(duration: 1.6), completionCriteria: .logicallyComplete) {
+            progress = 1
+        } completion: {
+            onFinished()
+        }
+        withAnimation(.easeOut(duration: 0.5).delay(0.95)) { textIn = true }
     }
 }
 
@@ -64,8 +73,8 @@ private struct BookFlipMark: View, Animatable {
 
             drawPage(in: &context, angle: .pi)
             drawPage(in: &context, angle: 0)
-            for start: CGFloat in [0, 0.33] {
-                let t = (progress - start) / 0.67
+            for start: CGFloat in [0, 0.40] {
+                let t = (progress - start) / 0.60
                 guard t > 0, t < 1 else { continue }
                 let eased = t * t * (3 - 2 * t)
                 drawPage(in: &context, angle: .pi * eased)

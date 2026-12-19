@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23094" targetRuntime="iOS.CocoaTouch" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="app-launch-controller">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23084"/>
+        <capability name="Named colors" minToolsVersion="9.0"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+    </dependencies>
+    <scenes>
+        <scene sceneID="launch-scene">
+            <objects>
+                <viewController id="app-launch-controller" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="canvas">
+                        <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                        <subviews>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="LaunchBook" translatesAutoresizingMaskIntoConstraints="NO" id="book">
+                                <rect key="frame" x="126.5" y="280" width="140" height="176"/>
+                                <constraints>
+                                    <constraint firstAttribute="width" constant="140" id="book-width"/>
+                                    <constraint firstAttribute="height" constant="176" id="book-height"/>
+                                </constraints>
+                            </imageView>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="safe"/>
+                        <color key="backgroundColor" name="LaunchBackground"/>
+                        <constraints>
+                            <constraint firstItem="book" firstAttribute="centerX" secondItem="canvas" secondAttribute="centerX" id="center-x"/>
+                            <constraint firstItem="book" firstAttribute="centerY" secondItem="canvas" secondAttribute="centerY" constant="-58" id="center-y"/>
+                        </constraints>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="responder" sceneMemberID="firstResponder"/>
+            </objects>
+        </scene>
+    </scenes>
+    <resources>
+        <image name="LaunchBook" width="140" height="176"/>
+        <namedColor name="LaunchBackground">
+            <color red="0.02745" green="0.75686" blue="0.37647" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+        </namedColor>
+    </resources>
+</document>

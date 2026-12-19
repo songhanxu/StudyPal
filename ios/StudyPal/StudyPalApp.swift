@@ -3,64 +3,90 @@ import UIKit
 
 @main
 struct StudyPalApp: App {
+    var body: some Scene {
+        WindowGroup { LaunchRoot() }
+    }
+}
+
+private struct LaunchRoot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var study: StudyStore?
+    @State private var finishedFlipping = false
+    @State private var showSplash = true
+
+    var body: some View {
+        ZStack {
+            if finishedFlipping, let study {
+                StudyHome(study: study)
+                    .task {
+                        guard showSplash else { return }
+                        if !reduceMotion {
+                            do { try await Task.sleep(for: .milliseconds(450)) }
+                            catch { return }
+                        }
+                        withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.35)) {
+                            showSplash = false
+                        }
+                    }
+            }
+            if showSplash {
+                SplashView { finishedFlipping = true }
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+        .task {
+            guard study == nil else { return }
+            let library = await Task.detached(priority: .userInitiated) {
+                let chapters = (try? Curriculum.load()) ?? []
+                let tracks = (try? AgentCourse.load()) ?? []
+                let questions = (try? NowcoderBank.load()) ?? []
+                return (chapters, tracks, questions)
+            }.value
+            guard !Task.isCancelled else { return }
+            study = StudyStore(chapters: library.0, courseTracks: library.1,
+                               interviewQuestions: library.2)
+        }
+    }
+}
+
+private struct StudyHome: View {
+    @ObservedObject var study: StudyStore
     @StateObject private var auth = AuthManager()
-    @StateObject private var study = StudyStore(
-        chapters: (try? Curriculum.load()) ?? [],
-        courseTracks: (try? AgentCourse.load()) ?? [],
-        interviewQuestions: (try? NowcoderBank.load()) ?? []
-    )
     @StateObject private var ai = ModelSetup()
     @StateObject private var interviewGeneration = InterviewGeneration(storage: nil)
-    @State private var splashGone = false
 
-    var body: some Scene {
-        WindowGroup {
-            ZStack {
-                Group {
-                    if let user = auth.currentUser {
-                        TabView {
-                            LearnView().tabItem { Label("学习", systemImage: "book") }
-                            PracticeView().tabItem { Label("练习", systemImage: "checklist") }
-                            CoachView().tabItem { Label("AI 教练", systemImage: "sparkles") }
-                            ProfileView().tabItem { Label("我的", systemImage: "person") }
-                        }
-                        .id(user.id)
-                    } else {
-                        AuthView()
-                    }
+    var body: some View {
+        Group {
+            if let user = auth.currentUser {
+                TabView {
+                    LearnView().tabItem { Label("学习", systemImage: "book") }
+                    PracticeView().tabItem { Label("练习", systemImage: "checklist") }
+                    CoachView().tabItem { Label("AI 教练", systemImage: "sparkles") }
+                    ProfileView().tabItem { Label("我的", systemImage: "person") }
                 }
-
-                if !splashGone {
-                    SplashView()
-                        .transition(.opacity)
-                        .zIndex(1)
-                }
+                .id(user.id)
+            } else {
+                AuthView()
             }
-            .environmentObject(auth)
-            .environmentObject(study)
-            .environmentObject(ai)
-            .environmentObject(interviewGeneration)
-            .tint(.wechatInk)
-            .task {
-                let delayMs = UIAccessibility.isReduceMotionEnabled ? 400 : 1250
-                do { try await Task.sleep(for: .milliseconds(delayMs)) } catch { return }
-                withAnimation(.easeOut(duration: 0.35)) {
-                    splashGone = true
-                }
-            }
-            .onAppear {
-                syncUserScope(auth.currentUser?.id, token: auth.sessionToken)
-            }
-            .onChange(of: auth.currentUser?.id) { _, newUserID in
-                syncUserScope(newUserID, token: auth.sessionToken)
-            }
-            .onChange(of: auth.sessionToken) { _, newToken in
-                syncUserScope(auth.currentUser?.id, token: newToken)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                guard let model = ai.model else { return }
-                Task { await model.unload() }
-            }
+        }
+        .environmentObject(auth)
+        .environmentObject(study)
+        .environmentObject(ai)
+        .environmentObject(interviewGeneration)
+        .tint(.wechatInk)
+        .onAppear {
+            syncUserScope(auth.currentUser?.id, token: auth.sessionToken)
+        }
+        .onChange(of: auth.currentUser?.id) { _, newUserID in
+            syncUserScope(newUserID, token: auth.sessionToken)
+        }
+        .onChange(of: auth.sessionToken) { _, newToken in
+            syncUserScope(auth.currentUser?.id, token: newToken)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            guard let model = ai.model else { return }
+            Task { await model.unload() }
         }
     }
 
