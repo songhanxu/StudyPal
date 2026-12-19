@@ -47,12 +47,12 @@ struct SplashView: View {
             onFinished()
             return
         }
-        withAnimation(.linear(duration: 1.6), completionCriteria: .logicallyComplete) {
+        withAnimation(.easeInOut(duration: 0.9), completionCriteria: .logicallyComplete) {
             progress = 1
         } completion: {
             onFinished()
         }
-        withAnimation(.easeOut(duration: 0.5).delay(0.95)) { textIn = true }
+        withAnimation(.easeOut(duration: 0.4).delay(0.5)) { textIn = true }
     }
 }
 
@@ -73,11 +73,8 @@ private struct BookFlipMark: View, Animatable {
 
             drawPage(in: &context, angle: .pi)
             drawPage(in: &context, angle: 0)
-            for start: CGFloat in [0, 0.40] {
-                let t = (progress - start) / 0.60
-                guard t > 0, t < 1 else { continue }
-                let eased = t * t * (3 - 2 * t)
-                drawPage(in: &context, angle: .pi * eased)
+            if progress > 0, progress < 1 {
+                drawPage(in: &context, angle: .pi * progress)
             }
         }
     }
