@@ -4,6 +4,18 @@ set -euo pipefail
 mkdir -p data
 chmod 700 data
 test -f .env || install -m 600 .env.example .env
+
+if ! docker compose version >/dev/null 2>&1; then
+  echo '未检测到 docker compose 插件，正在自动安装 docker-compose-plugin...'
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get update && apt-get install -y docker-compose-plugin
+  else
+    echo '请先手动安装 Docker Compose v2 插件' >&2
+    exit 1
+  fi
+fi
+docker compose version >/dev/null
+
 docker network inspect app_gateway >/dev/null 2>&1 || docker network create app_gateway
 
 docker compose build
