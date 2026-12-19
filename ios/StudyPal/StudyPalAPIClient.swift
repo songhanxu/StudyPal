@@ -77,7 +77,7 @@ final class StudyPalAPIClient {
             #if targetEnvironment(simulator)
             return "http://127.0.0.1:8788"
             #else
-            return "https://studypal.hanxusong.asia"
+            return "https://hanxusong.asia/studypal"
             #endif
         }
         set {
