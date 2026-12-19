@@ -13,6 +13,7 @@ ios/LlamaRuntime/.swiftpm/
 *.sqlite-shm
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 *.p8
