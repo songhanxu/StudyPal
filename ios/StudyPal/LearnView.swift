@@ -40,7 +40,7 @@ private struct CourseGroup<Content: View>: View {
                             .rotationEffect(.degrees(expanded ? 90 : 0))
                             .foregroundStyle(Color.wechatInk)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(track.title).font(.headline).multilineTextAlignment(.leading)
+                            CoachMarkdown.inline(track.title).font(.headline).multilineTextAlignment(.leading)
                             Text("已完成 \(done) / \(track.chapters.count) 课")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -111,7 +111,7 @@ struct LearnView: View {
                         }
                     } else if study.activePack.isBuiltInTrial {
                         ForEach(study.courseTracks) { track in
-                            Text(track.title).font(.headline).accessibilityAddTraits(.isHeader)
+                            CoachMarkdown.inline(track.title).font(.headline).accessibilityAddTraits(.isHeader)
                             chapterLinks(track)
                         }
                     } else {
@@ -389,8 +389,8 @@ struct LearnView: View {
         return HStack(spacing: 12) {
             IconTile(symbol: done ? "checkmark" : chapter.icon)
             VStack(alignment: .leading, spacing: 4) {
-                Text(chapter.title).font(.headline)
-                Text(chapter.summary).font(.subheadline).foregroundStyle(.secondary)
+                CoachMarkdown.inline(chapter.title).font(.headline)
+                CoachMarkdown.inline(chapter.summary).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
             Image(systemName: "chevron.right")
@@ -410,13 +410,13 @@ private struct CourseContents: View {
     var body: some View {
         List {
             Section {
-                Text(chapter.summary)
+                CoachMarkdown(chapter.summary)
             }
             Section("本章目录") {
                 ForEach(chapter.sections.indices, id: \.self) { index in
                     NavigationLink(value: LearnPage.article(chapter.id, index)) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(chapter.sections[index].title).font(.headline)
+                            CoachMarkdown.inline(chapter.sections[index].title).font(.headline)
                             if let topics = chapter.sections[index].topics {
                                 Text(topics).font(.subheadline).foregroundStyle(.secondary)
                             }
@@ -434,7 +434,7 @@ private struct CourseContents: View {
                 }
             }
         }
-        .navigationTitle(chapter.title)
+        .navigationTitle(CoachMarkdown.inline(chapter.title))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -457,13 +457,13 @@ private struct CourseArticle: View {
                     Text(section == nil ? "章末实践" : "第 \(index + 1) 节 · 共 \(chapter.sections.count) 节")
                         .font(.subheadline)
                         .foregroundStyle(Color.wechatInk)
-                    Text(section?.title ?? "把本章知识用起来")
+                    CoachMarkdown.inline(section?.title ?? "把本章知识用起来")
                         .font(.largeTitle.bold())
                         .accessibilityAddTraits(.isHeader)
                 }
 
                 if let section {
-                    paragraphs(section.explanation)
+                    CoachMarkdown(section.explanation)
                     if let details = section.details {
                         ForEach(details.indices, id: \.self) { part in
                             articleBlock(details[part].title, text: details[part].text)
@@ -499,7 +499,7 @@ private struct CourseArticle: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(footerTitle).font(.headline)
                         if index + 1 < chapter.sections.count {
-                            Text(chapter.sections[index + 1].title)
+                            CoachMarkdown.inline(chapter.sections[index + 1].title)
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
@@ -516,7 +516,7 @@ private struct CourseArticle: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color(uiColor: .systemBackground))
-        .navigationTitle(chapter.title)
+        .navigationTitle(CoachMarkdown.inline(chapter.title))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { study.advance(chapter, to: index) }
         .sheet(item: $round) { round in
@@ -563,20 +563,8 @@ private struct CourseArticle: View {
 
     private func articleBlock(_ title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            paragraphs(text)
-        }
-    }
-
-    private func paragraphs(_ text: String) -> some View {
-        let paragraphs = text.components(separatedBy: "\n\n")
-        return VStack(alignment: .leading, spacing: 14) {
-            ForEach(paragraphs.indices, id: \.self) { index in
-                Text(paragraphs[index])
-                    .font(.body)
-                    .lineSpacing(6)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            CoachMarkdown.inline(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            CoachMarkdown(text)
         }
     }
 }

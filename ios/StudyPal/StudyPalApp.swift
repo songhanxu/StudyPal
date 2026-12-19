@@ -227,10 +227,10 @@ private struct QuestionShelfView: View {
 
     private func questionText(_ question: Question) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(question.title)
+            CoachMarkdown.inline(question.title)
                 .font(.headline)
                 .foregroundStyle(.primary)
-            Text(question.prompt)
+            CoachMarkdown.inline(question.prompt)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)

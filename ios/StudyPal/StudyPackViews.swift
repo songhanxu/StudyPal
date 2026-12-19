@@ -417,7 +417,7 @@ struct DocumentQuizGeneratorView: View {
 
             if let generated {
                 Section("已生成并保存到空间") {
-                    Text(generated.summary).font(.subheadline)
+                    CoachMarkdown(generated.summary)
                     LabeledContent("提炼核心要点", value: "\(generated.keyPoints.count) 个")
                     LabeledContent("生成自测题目", value: "\(generated.questions.count) 道")
                     Button("完成并返回") { dismiss() }

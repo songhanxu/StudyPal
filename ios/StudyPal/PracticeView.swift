@@ -204,7 +204,7 @@ struct PracticeView: View {
                                 LabeledContent {
                                     Text("\(chapter.questions.count) 题")
                                 } label: {
-                                    Label(chapter.title, systemImage: chapter.icon)
+                                    Label { CoachMarkdown.inline(chapter.title) } icon: { Image(systemName: chapter.icon) }
                                         .foregroundStyle(.primary)
                                 }
                             }
@@ -325,7 +325,7 @@ struct PracticeRoundView: View {
                 }
             }
         }
-        .navigationTitle(round.title)
+        .navigationTitle(CoachMarkdown.inline(round.title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
@@ -357,8 +357,8 @@ struct PracticeRoundView: View {
                 Text(question.prompt).font(.title3.bold())
                 Text(question.focus).font(.subheadline).foregroundStyle(.secondary)
             } else {
-                Text(question.title).font(.title2.bold())
-                Text(question.prompt)
+                CoachMarkdown.inline(question.title).font(.title2.bold())
+                CoachMarkdown(question.prompt)
             }
         }
         .studyCard()
@@ -453,21 +453,24 @@ struct PracticeRoundView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let simulation = question.simulation {
                 Text("题目解读").font(.headline)
-                Text(simulation.interpretation).textSelection(.enabled)
+                CoachMarkdown(simulation.interpretation)
                 Divider()
             }
             Text(question.interview?.isStandalone == false ? "原文说明" : "参考回答")
                 .font(.headline)
-            Text(question.answer).textSelection(.enabled)
+            if question.interview?.isStandalone == false {
+                Text(verbatim: question.answer).textSelection(.enabled)
+            } else {
+                CoachMarkdown(question.answer)
+            }
             if let simulation = question.simulation {
                 ForEach(simulation.followUps.indices, id: \.self) { index in
                     let followUp = simulation.followUps[index]
                     Divider()
                     Text("追问 \(index + 1)").font(.headline)
-                    Text(followUp.prompt)
+                    CoachMarkdown(followUp.prompt)
                     DisclosureGroup("查看追问答案") {
-                        Text(followUp.answer)
-                            .textSelection(.enabled)
+                        CoachMarkdown(followUp.answer)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 8)
                     }
@@ -476,7 +479,7 @@ struct PracticeRoundView: View {
             if !question.followUp.isEmpty {
                 Divider()
                 Text("可能追问").font(.headline)
-                Text(question.followUp)
+                CoachMarkdown(question.followUp)
             }
             if let interview = question.interview {
                 Divider()
@@ -515,7 +518,7 @@ struct PracticeRoundView: View {
                 case .loading:
                     ProgressView("正在解析…")
                 case .result(let reply):
-                    Text(reply.answer).textSelection(.enabled)
+                    CoachMarkdown(reply.answer)
                     followUpThread(for: question, first: reply.followUp)
                 case .failure(let message):
                     Label(message, systemImage: "exclamationmark.circle")
@@ -537,14 +540,14 @@ struct PracticeRoundView: View {
             ForEach(followUps.indices, id: \.self) { index in
                 Divider()
                 Text("追问 \(index + 1)").font(.headline)
-                Text(followUps[index].question)
+                CoachMarkdown(followUps[index].question)
                 Text("参考答案").font(.subheadline.weight(.semibold))
-                Text(followUps[index].reply.answer).textSelection(.enabled)
+                CoachMarkdown(followUps[index].reply.answer)
             }
 
             Divider()
             Text("追问 \(followUps.count + 1)").font(.headline)
-            Text(next)
+            CoachMarkdown(next)
             if let followUpError {
                 Label(followUpError, systemImage: "exclamationmark.circle").foregroundStyle(.red)
             }

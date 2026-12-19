@@ -155,7 +155,7 @@ struct CoachView: View {
                                     archivedInterview = record
                                 } label: {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(record.result.displayTitle)
+                                        CoachMarkdown.inline(record.result.displayTitle)
                                         Text(record.createdAt.formatted(date: .abbreviated, time: .shortened))
                                             .font(.footnote)
                                             .foregroundStyle(.secondary)

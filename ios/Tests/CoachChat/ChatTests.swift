@@ -29,6 +29,30 @@ struct ChatTests {
         precondition(String(blocks[1].rows[1][1].characters) == "I want to go to a café.")
         precondition(blocks[1].rows[1][1].runs.first?.inlinePresentationIntent?.contains(.stronglyEmphasized) == true)
         precondition(blocks[2].marker == "•" && blocks[4].divider && blocks[5].quote)
+        let review = CoachMarkdown("""
+        ## 作答点评
+
+        1. 补充 **边界条件**
+        2. 给出示例
+
+        ```swift
+        let count = 2 * 3
+        ```
+
+        | 维度 | 得分 | 建议 |
+        | --- | --- | --- |
+        | 表达 | 4 | 多用例子 |
+        """)
+        precondition(review.blocks.first?.heading == 2)
+        precondition(review.blocks.compactMap(\.marker) == ["1.", "2."])
+        precondition(review.blocks.contains { $0.code && $0.text.characters.contains("*") })
+        precondition(review.blocks.last?.rows.map(\.count) == [3, 3])
+        let card = VStack(alignment: .leading) {
+            CoachMarkdown.inline("### **模拟面试** · 追问").font(.headline)
+            review
+        }.frame(width: 260)
+        let preview = ImageRenderer(content: card)
+        precondition(preview.cgImage?.width == 260)
         if let path = ProcessInfo.processInfo.environment["CHAT_PREVIEW"] {
             let renderer = ImageRenderer(content: markdown.frame(width: 280).padding()
                 .background(Color(white: 0.115), in: RoundedRectangle(cornerRadius: 14))

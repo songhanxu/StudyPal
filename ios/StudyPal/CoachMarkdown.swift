@@ -12,6 +12,18 @@ struct CoachMarkdown: View {
         var rows: [[AttributedString]] = []
     }
 
+    // Compact labels sit inside navigation links and buttons. Keep inline styles
+    // without adding nested links, text selection or a scrolling table.
+    static func inline(_ source: String) -> Text {
+        let label = source.replacingOccurrences(of: #"^#{1,6}\s+"#, with: "", options: .regularExpression)
+        guard var text = try? AttributedString(markdown: label,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
+            return Text(verbatim: source)
+        }
+        text.link = nil
+        return Text(text)
+    }
+
     let blocks: [Block]
 
     init(_ source: String) {

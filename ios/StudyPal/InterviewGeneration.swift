@@ -223,7 +223,7 @@ struct InterviewResultView: View {
             .padding()
         }
         .background(Color.studyBackground)
-        .navigationTitle(archivedResult?.displayTitle ?? generation.activeTitle)
+        .navigationTitle(CoachMarkdown.inline(archivedResult?.displayTitle ?? generation.activeTitle))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
@@ -234,7 +234,7 @@ struct InterviewResultView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("岗位判断").font(.headline)
-                Text(result.roleAnalysis).textSelection(.enabled)
+                CoachMarkdown(result.roleAnalysis)
             }
             .studyCard()
 
@@ -243,14 +243,14 @@ struct InterviewResultView: View {
                 ForEach(result.directions.indices, id: \.self) { index in
                     let direction = result.directions[index]
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("\(direction.priority)优先级 · \(direction.name)").font(.subheadline.bold())
-                        Text(direction.evidence)
-                        Text(direction.resumeFit).foregroundStyle(.secondary)
+                        CoachMarkdown.inline("\(direction.priority)优先级 · \(direction.name)").font(.subheadline.bold())
+                        CoachMarkdown(direction.evidence)
+                        CoachMarkdown(direction.resumeFit).foregroundStyle(.secondary)
                     }
                 }
                 Divider()
                 Text("复习顺序").font(.subheadline.bold())
-                Text(result.preparationOrder).foregroundStyle(.secondary)
+                CoachMarkdown(result.preparationOrder).foregroundStyle(.secondary)
             }
             .studyCard()
 
