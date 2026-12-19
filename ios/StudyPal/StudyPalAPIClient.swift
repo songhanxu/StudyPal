@@ -1,0 +1,275 @@
+import Foundation
+
+enum StudyPalAPIError: LocalizedError {
+    case invalidURL
+    case unauthorized
+    case server(String)
+    case network(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "服务器地址无效。"
+        case .unauthorized: return "登录已失效，请重新登录。"
+        case .server(let msg): return msg
+        case .network(let msg): return "无法连接服务器：\(msg)"
+        }
+    }
+}
+
+struct AuthResponsePayload: Decodable {
+    let token: String
+    let user: UserAccount
+}
+
+struct MeResponsePayload: Decodable {
+    let user: UserAccount
+}
+
+struct SyncPackDTO: Codable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let mode: String
+    let icon: String
+    let isBuiltInTrial: Bool
+    let isHidden: Bool
+    let payloadJSON: String
+    let createdAt: Double
+    let updatedAt: Double
+}
+
+struct SyncProgressDTO: Codable {
+    let packID: String
+    let progressJSON: String
+    let updatedAt: Double
+}
+
+struct SyncDocumentDTO: Codable {
+    let id: String
+    let packID: String
+    let title: String
+    let filename: String
+    let content: String
+    let createdAt: Double
+}
+
+struct SyncSnapshotDTO: Decodable {
+    let packs: [SyncPackDTO]
+    let progress: [SyncProgressDTO]
+    let documents: [SyncDocumentDTO]
+}
+
+final class StudyPalAPIClient {
+    static let shared = StudyPalAPIClient()
+
+    private static let baseURLDefaultsKey = "studypal.serverBaseURL"
+    private let session: URLSession
+    private let decoder: JSONDecoder
+
+    var baseURL: String {
+        get {
+            #if DEBUG
+            if let override = UserDefaults.standard.string(forKey: Self.baseURLDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !override.isEmpty {
+                return override.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+            }
+            #endif
+            #if targetEnvironment(simulator)
+            return "http://127.0.0.1:8788"
+            #else
+            return "https://studypal.hanxusong.asia"
+            #endif
+        }
+        set {
+            #if DEBUG
+            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.baseURLDefaultsKey)
+            #endif
+        }
+    }
+
+    init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 30
+        self.session = URLSession(configuration: cfg)
+
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let str = try container.decode(String.self)
+            let isoFrac = ISO8601DateFormatter()
+            isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let d = isoFrac.date(from: str) { return d }
+            let iso = ISO8601DateFormatter()
+            if let d = iso.date(from: str) { return d }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(str)")
+        }
+        self.decoder = dec
+    }
+
+    // MARK: - Auth Endpoints
+
+    func register(username: String, displayName: String, password: String, agreedPolicy: Bool) async throws -> AuthResponsePayload {
+        try await request(
+            path: "/api/v1/auth/register",
+            method: "POST",
+            body: ["username": username, "displayName": displayName, "password": password, "agreedPolicy": agreedPolicy]
+        )
+    }
+
+    func login(username: String, password: String) async throws -> AuthResponsePayload {
+        try await request(
+            path: "/api/v1/auth/login",
+            method: "POST",
+            body: ["username": username, "password": password]
+        )
+    }
+
+    func createGuest(agreedPolicy: Bool) async throws -> AuthResponsePayload {
+        try await request(
+            path: "/api/v1/auth/guest",
+            method: "POST",
+            body: ["agreedPolicy": agreedPolicy]
+        )
+    }
+
+    func upgradeGuest(token: String, username: String, displayName: String, password: String) async throws -> AuthResponsePayload {
+        try await request(
+            path: "/api/v1/auth/upgrade",
+            method: "POST",
+            token: token,
+            body: ["username": username, "displayName": displayName, "password": password]
+        )
+    }
+
+    func fetchMe(token: String) async throws -> UserAccount {
+        let resp: MeResponsePayload = try await request(path: "/api/v1/auth/me", method: "GET", token: token)
+        return resp.user
+    }
+
+    func updateDisplayName(token: String, displayName: String) async throws -> UserAccount {
+        let resp: MeResponsePayload = try await request(
+            path: "/api/v1/auth/me",
+            method: "PATCH",
+            token: token,
+            body: ["displayName": displayName]
+        )
+        return resp.user
+    }
+
+    func logout(token: String) async {
+        let _: [String: Bool]? = try? await request(path: "/api/v1/auth/logout", method: "POST", token: token)
+    }
+
+    func deleteAccount(token: String) async throws {
+        let _: [String: Bool] = try await request(path: "/api/v1/auth/me", method: "DELETE", token: token)
+    }
+
+    // MARK: - Cloud Sync Endpoints
+
+    func fetchSnapshot(token: String) async throws -> SyncSnapshotDTO {
+        try await request(path: "/api/v1/sync/snapshot", method: "GET", token: token)
+    }
+
+    func upsertPack(token: String, pack: SyncPackDTO) async throws {
+        let encodedID = pack.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pack.id
+        let _: [String: Bool] = try await requestEncodable(path: "/api/v1/sync/packs/\(encodedID)", method: "PUT", token: token, body: pack)
+    }
+
+    func deletePack(token: String, packID: String) async throws {
+        let encodedID = packID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? packID
+        let _: [String: Bool] = try await request(path: "/api/v1/sync/packs/\(encodedID)", method: "DELETE", token: token)
+    }
+
+    func upsertProgress(token: String, packID: String, progressJSON: String) async throws {
+        let encodedID = packID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? packID
+        let _: [String: Bool] = try await request(
+            path: "/api/v1/sync/progress/\(encodedID)",
+            method: "PUT",
+            token: token,
+            body: ["progressJSON": progressJSON]
+        )
+    }
+
+    func upsertDocument(token: String, doc: SyncDocumentDTO) async throws {
+        let encodedID = doc.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? doc.id
+        let _: [String: Bool] = try await requestEncodable(path: "/api/v1/sync/documents/\(encodedID)", method: "PUT", token: token, body: doc)
+    }
+
+    func deleteDocument(token: String, docID: String) async throws {
+        let encodedID = docID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docID
+        let _: [String: Bool] = try await request(path: "/api/v1/sync/documents/\(encodedID)", method: "DELETE", token: token)
+    }
+
+    // MARK: - Core HTTP
+
+    private func request<T: Decodable>(
+        path: String,
+        method: String,
+        token: String? = nil,
+        body: [String: Any]? = nil
+    ) async throws -> T {
+        let bodyData = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        return try await perform(path: path, method: method, token: token, bodyData: bodyData)
+    }
+
+    private func requestEncodable<T: Decodable, B: Encodable>(
+        path: String,
+        method: String,
+        token: String? = nil,
+        body: B
+    ) async throws -> T {
+        let bodyData = try JSONEncoder().encode(body)
+        return try await perform(path: path, method: method, token: token, bodyData: bodyData)
+    }
+
+    private func perform<T: Decodable>(
+        path: String,
+        method: String,
+        token: String?,
+        bodyData: Data?
+    ) async throws -> T {
+        guard let url = URL(string: "\(baseURL)\(path)") else {
+            throw StudyPalAPIError.invalidURL
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        if let token, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if let bodyData {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = bodyData
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw StudyPalAPIError.network(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw StudyPalAPIError.network("无效的服务器响应")
+        }
+
+        if http.statusCode == 401 {
+            if let errObj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let msg = errObj["error"] as? String {
+                throw StudyPalAPIError.server(msg)
+            }
+            throw StudyPalAPIError.unauthorized
+        }
+
+        guard (200..<300).contains(http.statusCode) else {
+            if let errObj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let msg = errObj["error"] as? String {
+                throw StudyPalAPIError.server(msg)
+            }
+            throw StudyPalAPIError.server("请求失败（HTTP \(http.statusCode)）")
+        }
+
+        return try decoder.decode(T.self, from: data)
+    }
+}

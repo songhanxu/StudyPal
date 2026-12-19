@@ -454,39 +454,44 @@ struct AccountManagementView: View {
                 Section("修改昵称") {
                     TextField("输入新昵称", text: $displayName)
                     Button("保存昵称") {
-                        do {
-                            try auth.updateDisplayName(displayName)
-                            message = "昵称已更新"
-                            errorMessage = nil
-                        } catch {
-                            errorMessage = error.localizedDescription
-                        }
-                    }
-                    .disabled(displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-
-                if user.isGuest {
-                    Section {
-                        TextField("设置账号名或邮箱（3–24 位）", text: $upgradeUsername)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("设置密码（至少 6 位）", text: $upgradePassword)
-                        Button("升级为正式账号（保留全部数据）") {
+                        Task {
                             do {
-                                try auth.upgradeGuest(username: upgradeUsername, displayName: displayName, password: upgradePassword)
-                                message = "已升级为正式账号，你的所有学习空间与记录均已保留。"
+                                try await auth.updateDisplayName(displayName)
+                                message = "昵称已更新"
                                 errorMessage = nil
                             } catch {
                                 errorMessage = error.localizedDescription
                             }
                         }
+                    }
+                    .disabled(auth.isBusy || displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if user.isGuest {
+                    Section {
+                        TextField("设置账号名或邮箱（3–48 位）", text: $upgradeUsername)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("设置密码（至少 6 位）", text: $upgradePassword)
+                        Button("升级为正式账号（保留全部数据）") {
+                            Task {
+                                do {
+                                    try await auth.upgradeGuest(username: upgradeUsername, displayName: displayName, password: upgradePassword)
+                                    message = "已升级为正式账号，你的所有学习空间与记录均已保留并同步云端。"
+                                    errorMessage = nil
+                                } catch {
+                                    errorMessage = error.localizedDescription
+                                }
+                            }
+                        }
                         .buttonStyle(ActionButton())
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .disabled(auth.isBusy)
                     } header: {
                         Text("升级访客账号")
                     } footer: {
-                        Text("升级后可通过账号密码重新登录，并与其他本机账号严格隔离。")
+                        Text("升级后可在其他设备使用账号密码登录并自动同步学习数据。")
                     }
                 }
 
@@ -497,25 +502,14 @@ struct AccountManagementView: View {
                     Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
                 }
 
-                if auth.savedAccounts.count > 1 {
-                    Section("切换本机账号") {
-                        ForEach(auth.savedAccounts.filter { $0.id != user.id }) { other in
-                            Button {
-                                auth.switchAccount(to: other)
-                                dismiss()
-                            } label: {
-                                LabeledContent(other.displayName, value: other.username ?? other.badgeText)
-                            }
-                        }
-                    }
-                }
-
                 Section {
                     Button("退出登录") {
-                        auth.signOut()
-                        dismiss()
+                        Task {
+                            await auth.signOut()
+                            dismiss()
+                        }
                     }
-                    Button("永久注销账号并清除本机数据", role: .destructive) {
+                    Button("永久注销账号并清除云端与本机数据", role: .destructive) {
                         confirmDelete = true
                     }
                 }
@@ -528,11 +522,13 @@ struct AccountManagementView: View {
         .alert("确认注销账号？", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
             Button("永久注销", role: .destructive) {
-                try? auth.deleteCurrentAccount()
-                dismiss()
+                Task {
+                    try? await auth.deleteCurrentAccount()
+                    dismiss()
+                }
             }
         } message: {
-            Text("该账号下的所有学习空间、导入资料、做题进度和 AI 记录都将从本机 SQLite 数据库中永久删除，且无法恢复。")
+            Text("该账号在服务端与本机 SQLite 中的所有学习空间、导入资料、做题进度和会话都将永久删除，且无法恢复。")
         }
     }
 }

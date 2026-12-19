@@ -1,0 +1,24 @@
+services:
+  studypal:
+    build: .
+    container_name: studypal-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: "1"
+      HOST: "0.0.0.0"
+      PORT: "8788"
+      DB_FILE: /srv/studypal/data/studypal.db
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./data:/srv/studypal/data
+    ports:
+      - "127.0.0.1:8788:8788"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 3

@@ -33,10 +33,13 @@ struct StudyPalApp: App {
             .environmentObject(interviewGeneration)
             .tint(.wechatInk)
             .onAppear {
-                syncUserScope(auth.currentUser?.id)
+                syncUserScope(auth.currentUser?.id, token: auth.sessionToken)
             }
             .onChange(of: auth.currentUser?.id) { _, newUserID in
-                syncUserScope(newUserID)
+                syncUserScope(newUserID, token: auth.sessionToken)
+            }
+            .onChange(of: auth.sessionToken) { _, newToken in
+                syncUserScope(auth.currentUser?.id, token: newToken)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 guard let model = ai.model else { return }
@@ -45,8 +48,8 @@ struct StudyPalApp: App {
         }
     }
 
-    private func syncUserScope(_ userID: String?) {
-        study.switchUser(userID)
+    private func syncUserScope(_ userID: String?, token: String?) {
+        study.switchUser(userID, token: token)
         interviewGeneration.switchUser(userID)
     }
 }

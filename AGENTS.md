@@ -1,10 +1,10 @@
-# Agent 学习·端侧（AgentStudyLocal）项目协作规则
+# 学伴（StudyPal）项目协作规则
 
 仅同步本项目，不混入原版 `AgentStudy` 的进度。不得上传用户简历、答题内容或语音记录。
 
 ## Notion 项目状态同步规范（所有 Agent 必须遵守）
 
-- **目标 Notion 页面**：`个人项目总览｜WiseInvest · 路书 · Agent 学习（端侧）`
+- **目标 Notion 页面**：`个人项目总览｜WiseInvest · Wayfinder · StudyPal`
   - **Page ID**：`43bbf05b-9fb9-81f5-bd15-dd5053714cc3`
   - **URL**：`https://app.notion.com/p/43bbf05b9fb981f5bd15dd5053714cc3?pvs=204`
 
@@ -17,7 +17,7 @@
 1. 先调用 Notion MCP 的 `notion-fetch` 读取该页面最新内容（避免覆盖其他 Agent 的更新）。
 2. 使用 `notion-update-page`（`update_content` / `insert_content`）做最小化增量更新：
    - 更新「项目状态总览」表中的**当前状态**、**分支/仓库**与**最近同步**日期；
-   - 更新「三、Agent 学习·端侧（AgentStudyLocal）」章节的「当前状态」与「后续待办」（勾选已完成项或补充新待办）；
+   - 更新「三、学伴（StudyPal）」章节的「当前状态」与「后续待办」（勾选已完成项或补充新待办）；
    - 在底部「变更同步日志」追加一条带日期、项目名、提交哈希（如有）及改动摘要的记录。
 3. 如当前 Agent 环境未连接 Notion MCP，须在最终回复中明确提醒用户手动同步或交由已连接 Notion 的 Agent 补同步。
 

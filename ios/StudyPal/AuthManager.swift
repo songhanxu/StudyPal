@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Security
 import SQLite3
@@ -20,17 +19,13 @@ struct UserAccount: Codable, Identifiable, Equatable {
 enum AuthError: LocalizedError {
     case invalidUsername
     case weakPassword
-    case usernameTaken
-    case invalidCredentials
     case policyNotAgreed
     case notSignedIn
 
     var errorDescription: String? {
         switch self {
-        case .invalidUsername: return "账号名需为 3–24 位字母、数字、下划线或邮箱。"
+        case .invalidUsername: return "账号名需为 3–48 位字母、数字、下划线或邮箱。"
         case .weakPassword: return "密码至少需要 6 位字符。"
-        case .usernameTaken: return "该账号名已被注册，请直接登录或更换账号名。"
-        case .invalidCredentials: return "账号名或密码不正确。"
         case .policyNotAgreed: return "请先阅读并同意用户协议与隐私政策。"
         case .notSignedIn: return "当前未登录账号。"
         }
@@ -38,15 +33,15 @@ enum AuthError: LocalizedError {
 }
 
 private enum AuthKeychain {
-    private static let service = "com.xueban.localstudy.auth"
-    private static let activeUserKey = "active_user_id"
+    private static let service = "com.hanxusong.studypal.auth"
+    private static let tokenKey = "session_token"
+    private static let userKey = "cached_user"
 
-    static func saveActiveUserID(_ userID: String) {
-        guard let data = userID.data(using: .utf8) else { return }
+    static func save(_ data: Data, account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: activeUserKey,
+            kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
         var attrs = query
@@ -55,308 +50,227 @@ private enum AuthKeychain {
         SecItemAdd(attrs as CFDictionary, nil)
     }
 
-    static func loadActiveUserID() -> String? {
+    static func load(account: String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: activeUserKey,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        return data
     }
 
-    static func clearActiveUserID() {
+    static func delete(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: activeUserKey,
+            kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
     }
+
+    static func saveSession(token: String, user: UserAccount) {
+        save(Data(token.utf8), account: tokenKey)
+        if let userData = try? JSONEncoder().encode(user) {
+            save(userData, account: userKey)
+        }
+    }
+
+    static func loadSession() -> (token: String, user: UserAccount)? {
+        guard let tokenData = load(account: tokenKey),
+              let token = String(data: tokenData, encoding: .utf8),
+              !token.isEmpty,
+              let userData = load(account: userKey),
+              let user = try? JSONDecoder().decode(UserAccount.self, from: userData) else {
+            return nil
+        }
+        return (token, user)
+    }
+
+    static func clearSession() {
+        delete(account: tokenKey)
+        delete(account: userKey)
+    }
 }
 
+/// Manages server-verified authentication (registration, login, guest upgrade, logout, deletion)
+/// with Keychain session persistence and local SQLite cache user binding.
 @MainActor
 final class AuthManager: ObservableObject {
     @Published private(set) var currentUser: UserAccount?
-    @Published private(set) var savedAccounts: [UserAccount] = []
+    @Published private(set) var sessionToken: String?
+    @Published private(set) var isBusy = false
 
+    private let api: StudyPalAPIClient
     private let db: SQLiteDatabase
-    private let persistKeychain: Bool
 
-    init(db: SQLiteDatabase = .shared, persistKeychain: Bool = true) {
+    init(api: StudyPalAPIClient = .shared, db: SQLiteDatabase = .shared) {
+        self.api = api
         self.db = db
-        self.persistKeychain = persistKeychain
-        refreshAccounts()
         restoreSession()
     }
 
-    var isAuthenticated: Bool { currentUser != nil }
+    var isAuthenticated: Bool { currentUser != nil && sessionToken != nil }
 
-    // MARK: - Registration / Sign In / Guest
+    // MARK: - Server-Verified Auth Flows
 
-    func register(username rawUsername: String, displayName rawDisplay: String, password: String, agreedPolicy: Bool) throws {
+    func register(username rawUsername: String, displayName rawDisplay: String, password: String, agreedPolicy: Bool) async throws {
         guard agreedPolicy else { throw AuthError.policyNotAgreed }
         let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard Self.isValidUsername(username) else { throw AuthError.invalidUsername }
         guard password.count >= 6 else { throw AuthError.weakPassword }
 
-        if try fetchUserRow(byUsername: username) != nil {
-            throw AuthError.usernameTaken
+        isBusy = true
+        defer { isBusy = false }
+
+        let resp = try await api.register(
+            username: username,
+            displayName: rawDisplay.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: password,
+            agreedPolicy: agreedPolicy
+        )
+        activate(token: resp.token, user: resp.user)
+    }
+
+    func signIn(username rawUsername: String, password: String) async throws {
+        let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !username.isEmpty, !password.isEmpty else {
+            throw StudyPalAPIError.server("请输入账号名和密码")
         }
 
-        let displayName = rawDisplay.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalDisplay = displayName.isEmpty ? username : displayName
-        let salt = Self.randomSalt()
-        let hash = Self.hashPassword(password, salt: salt)
-        let now = Date()
-        let user = UserAccount(
-            id: UUID().uuidString,
-            username: username,
-            displayName: finalDisplay,
-            email: username.contains("@") ? username : nil,
-            isGuest: false,
-            createdAt: now,
-            lastLoginAt: now
-        )
+        isBusy = true
+        defer { isBusy = false }
 
-        try db.run("""
+        let resp = try await api.login(username: username, password: password)
+        activate(token: resp.token, user: resp.user)
+    }
+
+    func startGuestSession(agreedPolicy: Bool) async throws {
+        guard agreedPolicy else { throw AuthError.policyNotAgreed }
+        isBusy = true
+        defer { isBusy = false }
+
+        let resp = try await api.createGuest(agreedPolicy: agreedPolicy)
+        activate(token: resp.token, user: resp.user)
+    }
+
+    func upgradeGuest(username rawUsername: String, displayName rawDisplay: String, password: String) async throws {
+        guard let token = sessionToken, let user = currentUser, user.isGuest else {
+            throw AuthError.notSignedIn
+        }
+        let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard Self.isValidUsername(username) else { throw AuthError.invalidUsername }
+        guard password.count >= 6 else { throw AuthError.weakPassword }
+
+        isBusy = true
+        defer { isBusy = false }
+
+        let resp = try await api.upgradeGuest(
+            token: token,
+            username: username,
+            displayName: rawDisplay.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: password
+        )
+        activate(token: resp.token, user: resp.user)
+    }
+
+    func updateDisplayName(_ newName: String) async throws {
+        guard let token = sessionToken else { throw AuthError.notSignedIn }
+        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+
+        isBusy = true
+        defer { isBusy = false }
+
+        let updated = try await api.updateDisplayName(token: token, displayName: clean)
+        activate(token: token, user: updated)
+    }
+
+    func signOut() async {
+        let token = sessionToken
+        currentUser = nil
+        sessionToken = nil
+        AuthKeychain.clearSession()
+        if let token {
+            await api.logout(token: token)
+        }
+    }
+
+    func deleteCurrentAccount() async throws {
+        guard let token = sessionToken, let user = currentUser else { throw AuthError.notSignedIn }
+        isBusy = true
+        defer { isBusy = false }
+
+        try await api.deleteAccount(token: token)
+        // Also wipe local SQLite cache for this user.
+        try? db.run("DELETE FROM users WHERE id = ?;") { stmt in
+            SQLiteDatabase.bindText(stmt, 1, user.id)
+        }
+        currentUser = nil
+        sessionToken = nil
+        AuthKeychain.clearSession()
+    }
+
+    // MARK: - Session Restore & Server Verification
+
+    private func restoreSession() {
+        guard let saved = AuthKeychain.loadSession() else { return }
+        ensureLocalCacheUserRow(saved.user)
+        sessionToken = saved.token
+        currentUser = saved.user
+
+        // Background verification against the server; revoke local session only on explicit 401.
+        Task {
+            do {
+                let fresh = try await api.fetchMe(token: saved.token)
+                activate(token: saved.token, user: fresh)
+            } catch StudyPalAPIError.unauthorized {
+                currentUser = nil
+                sessionToken = nil
+                AuthKeychain.clearSession()
+            } catch {
+                // Keep cached session when offline so local study & on-device AI remain usable.
+            }
+        }
+    }
+
+    private func activate(token: String, user: UserAccount) {
+        ensureLocalCacheUserRow(user)
+        sessionToken = token
+        currentUser = user
+        AuthKeychain.saveSession(token: token, user: user)
+    }
+
+    /// Ensures a shadow row exists in the local SQLite cache so foreign keys (`owner_id`) stay valid.
+    /// Passwords are never stored locally.
+    private func ensureLocalCacheUserRow(_ user: UserAccount) {
+        try? db.run("""
             INSERT INTO users (id, username, display_name, email, password_salt, password_hash, is_guest, created_at, last_login_at)
-            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?);
+            VALUES (?, ?, ?, ?, '', '', ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                username = excluded.username,
+                display_name = excluded.display_name,
+                email = excluded.email,
+                is_guest = excluded.is_guest,
+                last_login_at = excluded.last_login_at;
             """) { stmt in
             SQLiteDatabase.bindText(stmt, 1, user.id)
             SQLiteDatabase.bindText(stmt, 2, user.username)
             SQLiteDatabase.bindText(stmt, 3, user.displayName)
             SQLiteDatabase.bindText(stmt, 4, user.email)
-            SQLiteDatabase.bindText(stmt, 5, salt)
-            SQLiteDatabase.bindText(stmt, 6, hash)
-            sqlite3_bind_double(stmt, 7, now.timeIntervalSince1970)
-            sqlite3_bind_double(stmt, 8, now.timeIntervalSince1970)
-        }
-
-        activate(user)
-    }
-
-    func signIn(username rawUsername: String, password: String) throws {
-        let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !username.isEmpty, !password.isEmpty else { throw AuthError.invalidCredentials }
-        guard let row = try fetchUserRow(byUsername: username) else {
-            throw AuthError.invalidCredentials
-        }
-        let candidate = Self.hashPassword(password, salt: row.salt)
-        guard Self.constantTimeEqual(candidate, row.hash) else {
-            throw AuthError.invalidCredentials
-        }
-
-        let now = Date()
-        try db.run("UPDATE users SET last_login_at = ? WHERE id = ?;") { stmt in
-            sqlite3_bind_double(stmt, 1, now.timeIntervalSince1970)
-            SQLiteDatabase.bindText(stmt, 2, row.account.id)
-        }
-
-        var account = row.account
-        account.lastLoginAt = now
-        activate(account)
-    }
-
-    func startGuestSession(agreedPolicy: Bool) throws {
-        guard agreedPolicy else { throw AuthError.policyNotAgreed }
-        // Reuse existing guest account if present so guest progress is preserved on re-entry.
-        if let existing = savedAccounts.first(where: { $0.isGuest }) {
-            activate(existing)
-            return
-        }
-        let now = Date()
-        let guest = UserAccount(
-            id: "guest-\(UUID().uuidString)",
-            username: nil,
-            displayName: "访客同学",
-            email: nil,
-            isGuest: true,
-            createdAt: now,
-            lastLoginAt: now
-        )
-        try db.run("""
-            INSERT INTO users (id, username, display_name, email, password_salt, password_hash, is_guest, created_at, last_login_at)
-            VALUES (?, NULL, ?, NULL, '', '', 1, ?, ?);
-            """) { stmt in
-            SQLiteDatabase.bindText(stmt, 1, guest.id)
-            SQLiteDatabase.bindText(stmt, 2, guest.displayName)
-            sqlite3_bind_double(stmt, 3, now.timeIntervalSince1970)
-            sqlite3_bind_double(stmt, 4, now.timeIntervalSince1970)
-        }
-        activate(guest)
-    }
-
-    /// Seamlessly upgrades a guest account to a full registered account while keeping all packs, docs, and progress.
-    func upgradeGuest(username rawUsername: String, displayName rawDisplay: String, password: String) throws {
-        guard var user = currentUser, user.isGuest else { throw AuthError.notSignedIn }
-        let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard Self.isValidUsername(username) else { throw AuthError.invalidUsername }
-        guard password.count >= 6 else { throw AuthError.weakPassword }
-        if try fetchUserRow(byUsername: username) != nil {
-            throw AuthError.usernameTaken
-        }
-
-        let finalDisplay = rawDisplay.trimmingCharacters(in: .whitespacesAndNewlines)
-        let display = finalDisplay.isEmpty ? username : finalDisplay
-        let salt = Self.randomSalt()
-        let hash = Self.hashPassword(password, salt: salt)
-        let email = username.contains("@") ? username : nil
-
-        try db.run("""
-            UPDATE users
-            SET username = ?, display_name = ?, email = ?, password_salt = ?, password_hash = ?, is_guest = 0
-            WHERE id = ?;
-            """) { stmt in
-            SQLiteDatabase.bindText(stmt, 1, username)
-            SQLiteDatabase.bindText(stmt, 2, display)
-            SQLiteDatabase.bindText(stmt, 3, email)
-            SQLiteDatabase.bindText(stmt, 4, salt)
-            SQLiteDatabase.bindText(stmt, 5, hash)
-            SQLiteDatabase.bindText(stmt, 6, user.id)
-        }
-
-        user.username = username
-        user.displayName = display
-        user.email = email
-        user.isGuest = false
-        activate(user)
-    }
-
-    func updateDisplayName(_ newName: String) throws {
-        guard var user = currentUser else { throw AuthError.notSignedIn }
-        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        try db.run("UPDATE users SET display_name = ? WHERE id = ?;") { stmt in
-            SQLiteDatabase.bindText(stmt, 1, clean)
-            SQLiteDatabase.bindText(stmt, 2, user.id)
-        }
-        user.displayName = clean
-        currentUser = user
-        refreshAccounts()
-    }
-
-    func switchAccount(to account: UserAccount) {
-        activate(account)
-    }
-
-    func signOut() {
-        currentUser = nil
-        if persistKeychain {
-            AuthKeychain.clearActiveUserID()
+            sqlite3_bind_int(stmt, 5, user.isGuest ? 1 : 0)
+            sqlite3_bind_double(stmt, 6, user.createdAt.timeIntervalSince1970)
+            sqlite3_bind_double(stmt, 7, user.lastLoginAt.timeIntervalSince1970)
         }
     }
-
-    /// Permanently deletes the current user and cascades deletion of all owned packs, documents, progress, and history.
-    func deleteCurrentAccount() throws {
-        guard let user = currentUser else { throw AuthError.notSignedIn }
-        try db.run("DELETE FROM users WHERE id = ?;") { stmt in
-            SQLiteDatabase.bindText(stmt, 1, user.id)
-        }
-        signOut()
-        refreshAccounts()
-    }
-
-    // MARK: - Internal
-
-    private func activate(_ user: UserAccount) {
-        currentUser = user
-        if persistKeychain {
-            AuthKeychain.saveActiveUserID(user.id)
-        }
-        refreshAccounts()
-    }
-
-    private func restoreSession() {
-        guard persistKeychain, let userID = AuthKeychain.loadActiveUserID() else { return }
-        currentUser = savedAccounts.first(where: { $0.id == userID })
-    }
-
-    func refreshAccounts() {
-        let rows = (try? db.query("""
-            SELECT id, username, display_name, email, is_guest, created_at, last_login_at
-            FROM users
-            ORDER BY last_login_at DESC;
-            """) { stmt -> UserAccount? in
-            guard let id = SQLiteDatabase.readText(stmt, 0),
-                  let displayName = SQLiteDatabase.readText(stmt, 2) else { return nil }
-            return UserAccount(
-                id: id,
-                username: SQLiteDatabase.readText(stmt, 1),
-                displayName: displayName,
-                email: SQLiteDatabase.readText(stmt, 3),
-                isGuest: sqlite3_column_int(stmt, 4) != 0,
-                createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5)),
-                lastLoginAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 6))
-            )
-        }) ?? []
-        savedAccounts = rows
-    }
-
-    private struct UserCredentialRow {
-        let account: UserAccount
-        let salt: String
-        let hash: String
-    }
-
-    private func fetchUserRow(byUsername username: String) throws -> UserCredentialRow? {
-        let rows = try db.query("""
-            SELECT id, username, display_name, email, is_guest, created_at, last_login_at, password_salt, password_hash
-            FROM users WHERE username = ? LIMIT 1;
-            """, bind: { stmt in
-            SQLiteDatabase.bindText(stmt, 1, username)
-        }) { stmt -> UserCredentialRow? in
-            guard let id = SQLiteDatabase.readText(stmt, 0),
-                  let displayName = SQLiteDatabase.readText(stmt, 2),
-                  let salt = SQLiteDatabase.readText(stmt, 7),
-                  let hash = SQLiteDatabase.readText(stmt, 8) else { return nil }
-            let account = UserAccount(
-                id: id,
-                username: SQLiteDatabase.readText(stmt, 1),
-                displayName: displayName,
-                email: SQLiteDatabase.readText(stmt, 3),
-                isGuest: sqlite3_column_int(stmt, 4) != 0,
-                createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5)),
-                lastLoginAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 6))
-            )
-            return UserCredentialRow(account: account, salt: salt, hash: hash)
-        }
-        return rows.first
-    }
-
-    // MARK: - Password Hashing (Salted Stretched SHA-256)
 
     static func isValidUsername(_ username: String) -> Bool {
         guard username.count >= 3 && username.count <= 48 else { return false }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._@-"))
         return username.unicodeScalars.allSatisfy { allowed.contains($0) }
-    }
-
-    private static func randomSalt() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return bytes.map { String(format: "%02x", $0) }.joined()
-    }
-
-    static func hashPassword(_ password: String, salt: String) -> String {
-        var data = Data("\(salt):\(password)".utf8)
-        for _ in 0..<20_000 {
-            let digest = SHA256.hash(data: data)
-            data = Data(digest)
-        }
-        return data.map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func constantTimeEqual(_ lhs: String, _ rhs: String) -> Bool {
-        let a = Array(lhs.utf8)
-        let b = Array(rhs.utf8)
-        guard a.count == b.count else { return false }
-        var diff: UInt8 = 0
-        for i in 0..<a.count { diff |= a[i] ^ b[i] }
-        return diff == 0
     }
 }

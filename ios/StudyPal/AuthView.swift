@@ -23,9 +23,6 @@ struct AuthView: View {
                     formCard
                     policyRow
                     submitActions
-                    if !auth.savedAccounts.isEmpty {
-                        quickSwitchCard
-                    }
                 }
                 .padding()
             }
@@ -42,7 +39,7 @@ struct AuthView: View {
             IconTile(symbol: "books.vertical.fill")
             Text("学伴")
                 .font(.largeTitle.bold())
-            Text("端侧离线 AI 学习助手 · 支持任意学科资料出题、间隔复习与语音费曼教练。内置「Agent 求职面试」试用学习包。")
+            Text("通用 AI 学习助手 · 云端账号验证与跨设备同步，支持任意学科资料自动出题、间隔复习与离线端侧 AI 教练。内置「Agent 求职与面试」试用包。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -60,7 +57,7 @@ struct AuthView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("账号名 / 邮箱").font(.footnote).foregroundStyle(.secondary)
-                TextField("请输入 3–24 位账号名或邮箱", text: $username)
+                TextField("请输入 3–48 位账号名或邮箱", text: $username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(12)
@@ -105,7 +102,7 @@ struct AuthView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("我已阅读并同意《用户协议与隐私政策》")
                     .font(.footnote)
-                Button("查看全文（数据仅保存在本机 SQLite 数据库）") {
+                Button("查看全文（服务端验证账号 + 本地离线缓存）") {
                     showPolicy = true
                 }
                 .font(.caption)
@@ -117,17 +114,26 @@ struct AuthView: View {
 
     private var submitActions: some View {
         VStack(spacing: 12) {
-            Button(mode == .login ? "登录学伴" : "创建账号并进入") {
+            Button {
                 submit()
+            } label: {
+                if auth.isBusy {
+                    ProgressView()
+                } else {
+                    Text(mode == .login ? "登录学伴" : "创建账号并进入")
+                }
             }
             .buttonStyle(ActionButton())
+            .disabled(auth.isBusy)
 
             Button {
-                do {
+                Task {
                     errorMessage = nil
-                    try auth.startGuestSession(agreedPolicy: agreedPolicy)
-                } catch {
-                    errorMessage = error.localizedDescription
+                    do {
+                        try await auth.startGuestSession(agreedPolicy: agreedPolicy)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
                 }
             } label: {
                 Text("访客快速试用（稍后可升级为正式账号）")
@@ -137,47 +143,23 @@ struct AuthView: View {
                     .background(Color.studyCard, in: RoundedRectangle(cornerRadius: 10))
             }
             .buttonStyle(.plain)
-        }
-    }
-
-    private var quickSwitchCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("本机已有账号").font(.footnote).foregroundStyle(.secondary)
-            ForEach(auth.savedAccounts) { account in
-                Button {
-                    auth.switchAccount(to: account)
-                } label: {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: account.isGuest ? "person.crop.circle.badge.clock" : "person.crop.circle.fill")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(account.displayName).font(.headline)
-                            Text(account.username ?? account.badgeText)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text("进入")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.wechatInk)
-                    }
-                    .studyCard()
-                }
-                .buttonStyle(.plain)
-            }
+            .disabled(auth.isBusy)
         }
     }
 
     private func submit() {
         errorMessage = nil
-        do {
-            switch mode {
-            case .login:
-                try auth.signIn(username: username, password: password)
-            case .register:
-                try auth.register(username: username, displayName: displayName, password: password, agreedPolicy: agreedPolicy)
+        Task {
+            do {
+                switch mode {
+                case .login:
+                    try await auth.signIn(username: username, password: password)
+                case .register:
+                    try await auth.register(username: username, displayName: displayName, password: password, agreedPolicy: agreedPolicy)
+                }
+            } catch {
+                errorMessage = error.localizedDescription
             }
-        } catch {
-            errorMessage = error.localizedDescription
         }
     }
 }
@@ -189,17 +171,17 @@ struct LegalPolicyView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("学伴用户协议与隐私政策（v1.0）").font(.title3.bold())
-                Text("1. 本地优先与数据隔离")
+                Text("1. 账号验证与云端同步")
                     .font(.headline)
-                Text("学伴采用端侧离线架构。您的账号信息、学习空间、导入文档、练习进度与 AI 教练记录全部保存在本机 SQLite 数据库中，并按账号严格隔离，不会上传至第三方服务器。")
+                Text("学伴在服务端使用高强度加盐哈希（scrypt）验证您的账号与密码，不保存明文密码；学习空间、导入资料与复习进度按账号严格隔离并同步至云端，同时在手机本地 SQLite 缓存以支持断网离线学习。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Text("2. 端侧大模型与语音权限")
                     .font(.headline)
-                Text("端侧模型（GGUF）在您主动点击下载或导入后保存在本机。语音作答仅在您点击录音时请求麦克风与本机语音识别权限。")
+                Text("端侧模型（GGUF）在您主动下载或导入后保存在本机运行。语音作答仅在您点击录音时请求麦克风与本机语音识别权限。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Text("3. 账号注销与数据导出")
                     .font(.headline)
-                Text("您可随时在「我的 → 账号与数据」中导出学习包备份，或永久注销账号并彻底清除本机关联的所有数据。")
+                Text("您可随时在「我的 → 账号与隔离」中注销账号，服务端与本机关联的所有学习空间、资料、进度与会话都将被永久清除。")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             .padding()

@@ -4,13 +4,22 @@
 
 ## 核心特性
 
-### 1. 本地 SQLite 数据库与正式账号隔离
-- **本地 SQLite（WAL 模式 + 外键级联）**：数据保存在 `Application Support/XueBan/xueban.sqlite`，开启 `FileProtectionType.completeUntilFirstUserAuthentication`。
-- **注册 / 登录 / 访客试用**：
-  - 支持账号名/邮箱 + 密码注册登录（随机 16 字节 salt + 20,000 轮 SHA-256 拉伸 + 常量时间比对），登录态保存在 **iOS Keychain**。
-  - 支持「访客快速试用」，并可在「我的 → 账号与隔离」中一键升级为正式账号，无损保留全部学习空间与记录。
-  - 严格按 `owner_id` 隔离各账号的学习空间、导入资料、做题进度与 AI 面试记录；支持切换本机多账号与永久注销账号（级联彻底清除本机数据）。
-  - 首次登录自动将旧版 `UserDefaults("studyProgress.v1")` 进度无感迁移至内置试用包。
+### 1. 服务端账号鉴权与云端同步（Node.js 22 + SQLite）
+- **服务端 (`server/`)**：零外部依赖，使用 Node 22 内置 SQLite（`data/studypal.db`，WAL 模式 + 外键级联），端口 `8788`。
+- **安全鉴权**：
+  - 账号注册、密码登录、访客会话、访客升级正式账号、退出登录与注销账号均由服务端验证；密码采用随机 16 字节 salt + `scrypt` 哈希 + 常量时间比对，客户端**绝不存储密码**。
+  - 会话采用 32 字节随机不透明 Bearer Token（服务端仅存 SHA-256 哈希，可随时吊销），客户端保存在 **iOS Keychain**。
+  - 严格按 `owner_id` 隔离各账号的学习空间、导入资料与间隔复习进度；支持跨设备云端同步 + 手机本地 SQLite 离线缓存。
+- **腾讯云部署**：已内置 `Dockerfile`、`compose.yaml`、`.env.example` 与 `ops/deploy.sh`（默认绑定 `127.0.0.1:8788`，可与 WiseInvest / Wayfinder 共享同台服务器与 Nginx）。
+
+```bash
+# 本地启动服务端 & 运行测试
+npm test
+npm start
+
+# 腾讯云服务器部署（例如 /srv/studypal）
+bash ops/deploy.sh
+```
 
 ### 2. 通用多学习空间（StudyPack）+ 内置「Agent 求职与面试（试用）」包
 - **自由创建学习空间**：支持按任意学科（如操作系统、雅思口语、PMP 备考等）新建空间，可选 **通用知识学习 / 考试刷题 / 求职面试 / 语言与表达** 4 种场景模式。

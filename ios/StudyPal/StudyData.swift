@@ -91,6 +91,8 @@ final class StudyStore: ObservableObject {
     private static let legacyKey = "studyProgress.v1"
 
     private(set) var currentUserID: String?
+    private var sessionToken: String?
+    private let api: StudyPalAPIClient
     @Published private(set) var packs: [StudyPack] = []
     @Published private(set) var activePackID: String = StudyPack.builtInAgentTrialID
     @Published private(set) var progress: StudyProgress = StudyProgress()
@@ -101,18 +103,22 @@ final class StudyStore: ObservableObject {
          courseTracks: [CourseTrack],
          interviewQuestions: [Question],
          db: SQLiteDatabase = .shared,
+         api: StudyPalAPIClient = .shared,
          defaults: UserDefaults = .standard) {
         self.builtInChapters = chapters
         self.builtInTracks = courseTracks
         self.builtInExternalBank = interviewQuestions
         self.db = db
+        self.api = api
         self.defaults = defaults
     }
 
     // MARK: - User Session & Strict Account Isolation
 
-    func switchUser(_ userID: String?) {
+    func switchUser(_ userID: String?, token: String? = nil) {
+        let userChanged = userID != currentUserID
         currentUserID = userID
+        sessionToken = token
         guard let userID, !userID.isEmpty else {
             packs = []
             documents = []
@@ -122,15 +128,91 @@ final class StudyStore: ObservableObject {
             return
         }
 
-        migrateLegacyProgressIfNeeded(for: userID)
-        loadPacks(for: userID)
+        if userChanged || packs.isEmpty {
+            migrateLegacyProgressIfNeeded(for: userID)
+            loadPacks(for: userID)
 
-        let savedActive = defaults.string(forKey: activePackDefaultsKey(for: userID))
-        if let savedActive, visiblePacks.contains(where: { $0.id == savedActive }) {
-            activePackID = savedActive
-        } else {
-            activePackID = visiblePacks.first?.id ?? StudyPack.builtInAgentTrialID
+            let savedActive = defaults.string(forKey: activePackDefaultsKey(for: userID))
+            if let savedActive, visiblePacks.contains(where: { $0.id == savedActive }) {
+                activePackID = savedActive
+            } else {
+                activePackID = visiblePacks.first?.id ?? StudyPack.builtInAgentTrialID
+            }
+            reloadActivePackState()
         }
+
+        if let token, !token.isEmpty {
+            Task { await pullCloudSnapshot(ownerID: userID, token: token) }
+        }
+    }
+
+    private func pullCloudSnapshot(ownerID: String, token: String) async {
+        guard let snapshot = try? await api.fetchSnapshot(token: token) else { return }
+        guard currentUserID == ownerID else { return }
+
+        for dto in snapshot.packs {
+            let payloadData = Data(dto.payloadJSON.utf8)
+            try? db.run("""
+                INSERT INTO study_packs (id, owner_id, title, subtitle, mode, icon, is_builtin_trial, is_hidden, payload_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(owner_id, id) DO UPDATE SET
+                    title = excluded.title,
+                    subtitle = excluded.subtitle,
+                    mode = excluded.mode,
+                    icon = excluded.icon,
+                    is_hidden = excluded.is_hidden,
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                WHERE excluded.updated_at >= study_packs.updated_at;
+                """) { stmt in
+                SQLiteDatabase.bindText(stmt, 1, dto.id)
+                SQLiteDatabase.bindText(stmt, 2, ownerID)
+                SQLiteDatabase.bindText(stmt, 3, dto.title)
+                SQLiteDatabase.bindText(stmt, 4, dto.subtitle)
+                SQLiteDatabase.bindText(stmt, 5, dto.mode)
+                SQLiteDatabase.bindText(stmt, 6, dto.icon)
+                sqlite3_bind_int(stmt, 7, dto.isBuiltInTrial ? 1 : 0)
+                sqlite3_bind_int(stmt, 8, dto.isHidden ? 1 : 0)
+                SQLiteDatabase.bindBlob(stmt, 9, payloadData)
+                sqlite3_bind_double(stmt, 10, dto.createdAt / 1000.0)
+                sqlite3_bind_double(stmt, 11, dto.updatedAt / 1000.0)
+            }
+        }
+
+        for dto in snapshot.progress {
+            let data = Data(dto.progressJSON.utf8)
+            try? db.run("""
+                INSERT INTO study_progress (owner_id, pack_id, progress_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(owner_id, pack_id) DO UPDATE SET
+                    progress_json = excluded.progress_json,
+                    updated_at = excluded.updated_at
+                WHERE excluded.updated_at >= study_progress.updated_at;
+                """) { stmt in
+                SQLiteDatabase.bindText(stmt, 1, ownerID)
+                SQLiteDatabase.bindText(stmt, 2, dto.packID)
+                SQLiteDatabase.bindBlob(stmt, 3, data)
+                sqlite3_bind_double(stmt, 4, dto.updatedAt / 1000.0)
+            }
+        }
+
+        for dto in snapshot.documents {
+            try? db.run("""
+                INSERT INTO study_documents (id, owner_id, pack_id, title, filename, content, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO NOTHING;
+                """) { stmt in
+                SQLiteDatabase.bindText(stmt, 1, dto.id)
+                SQLiteDatabase.bindText(stmt, 2, ownerID)
+                SQLiteDatabase.bindText(stmt, 3, dto.packID)
+                SQLiteDatabase.bindText(stmt, 4, dto.title)
+                SQLiteDatabase.bindText(stmt, 5, dto.filename)
+                SQLiteDatabase.bindText(stmt, 6, dto.content)
+                sqlite3_bind_double(stmt, 7, dto.createdAt / 1000.0)
+            }
+        }
+
+        loadPacks(for: ownerID)
         reloadActivePackState()
     }
 
@@ -213,6 +295,10 @@ final class StudyStore: ObservableObject {
         try? db.run("DELETE FROM study_documents WHERE owner_id = ? AND pack_id = ?;") { stmt in
             SQLiteDatabase.bindText(stmt, 1, userID)
             SQLiteDatabase.bindText(stmt, 2, packID)
+        }
+        if let token = sessionToken {
+            let api = self.api
+            Task { try? await api.deletePack(token: token, packID: packID) }
         }
         loadPacks(for: userID)
         if activePackID == packID {
@@ -317,6 +403,18 @@ final class StudyStore: ObservableObject {
             SQLiteDatabase.bindText(stmt, 6, doc.content)
             sqlite3_bind_double(stmt, 7, doc.createdAt.timeIntervalSince1970)
         }
+        if let token = sessionToken {
+            let dto = SyncDocumentDTO(
+                id: doc.id,
+                packID: doc.packID,
+                title: doc.title,
+                filename: doc.filename,
+                content: doc.content,
+                createdAt: doc.createdAt.timeIntervalSince1970 * 1000.0
+            )
+            let api = self.api
+            Task { try? await api.upsertDocument(token: token, doc: dto) }
+        }
         loadDocuments(ownerID: userID, packID: activePackID)
         return doc
     }
@@ -326,6 +424,10 @@ final class StudyStore: ObservableObject {
         try? db.run("DELETE FROM study_documents WHERE owner_id = ? AND id = ?;") { stmt in
             SQLiteDatabase.bindText(stmt, 1, userID)
             SQLiteDatabase.bindText(stmt, 2, docID)
+        }
+        if let token = sessionToken {
+            let api = self.api
+            Task { try? await api.deleteDocument(token: token, docID: docID) }
         }
         loadDocuments(ownerID: userID, packID: activePackID)
     }
@@ -628,6 +730,22 @@ final class StudyStore: ObservableObject {
             sqlite3_bind_double(stmt, 9, pack.createdAt.timeIntervalSince1970)
             sqlite3_bind_double(stmt, 10, pack.updatedAt.timeIntervalSince1970)
         }
+        if let token = sessionToken, let payloadJSON = String(data: data, encoding: .utf8) {
+            let dto = SyncPackDTO(
+                id: pack.id,
+                title: pack.title,
+                subtitle: pack.subtitle,
+                mode: pack.mode.rawValue,
+                icon: pack.icon,
+                isBuiltInTrial: pack.isBuiltInTrial,
+                isHidden: pack.isHidden,
+                payloadJSON: payloadJSON,
+                createdAt: pack.createdAt.timeIntervalSince1970 * 1000.0,
+                updatedAt: pack.updatedAt.timeIntervalSince1970 * 1000.0
+            )
+            let api = self.api
+            Task { try? await api.upsertPack(token: token, pack: dto) }
+        }
     }
 
     private func reloadActivePackState() {
@@ -668,6 +786,10 @@ final class StudyStore: ObservableObject {
             SQLiteDatabase.bindText(stmt, 2, packID)
             SQLiteDatabase.bindBlob(stmt, 3, data)
             sqlite3_bind_double(stmt, 4, Date().timeIntervalSince1970)
+        }
+        if let token = sessionToken, let json = String(data: data, encoding: .utf8) {
+            let api = self.api
+            Task { try? await api.upsertProgress(token: token, packID: packID, progressJSON: json) }
         }
     }
 

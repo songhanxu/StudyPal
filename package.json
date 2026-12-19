@@ -1,0 +1,13 @@
+{
+  "name": "studypal-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --experimental-sqlite --no-warnings server/index.mjs",
+    "test": "node --experimental-sqlite --no-warnings --test server/server.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}
