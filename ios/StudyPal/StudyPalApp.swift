@@ -11,20 +11,29 @@ struct StudyPalApp: App {
     )
     @StateObject private var ai = ModelSetup()
     @StateObject private var interviewGeneration = InterviewGeneration(storage: nil)
+    @State private var splashGone = false
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let user = auth.currentUser {
-                    TabView {
-                        LearnView().tabItem { Label("学习", systemImage: "book") }
-                        PracticeView().tabItem { Label("练习", systemImage: "checklist") }
-                        CoachView().tabItem { Label("AI 教练", systemImage: "sparkles") }
-                        ProfileView().tabItem { Label("我的", systemImage: "person") }
+            ZStack {
+                Group {
+                    if let user = auth.currentUser {
+                        TabView {
+                            LearnView().tabItem { Label("学习", systemImage: "book") }
+                            PracticeView().tabItem { Label("练习", systemImage: "checklist") }
+                            CoachView().tabItem { Label("AI 教练", systemImage: "sparkles") }
+                            ProfileView().tabItem { Label("我的", systemImage: "person") }
+                        }
+                        .id(user.id)
+                    } else {
+                        AuthView()
                     }
-                    .id(user.id)
-                } else {
-                    AuthView()
+                }
+
+                if !splashGone {
+                    SplashView()
+                        .transition(.opacity)
+                        .zIndex(1)
                 }
             }
             .environmentObject(auth)
@@ -32,6 +41,13 @@ struct StudyPalApp: App {
             .environmentObject(ai)
             .environmentObject(interviewGeneration)
             .tint(.wechatInk)
+            .task {
+                let delayMs = UIAccessibility.isReduceMotionEnabled ? 400 : 1250
+                do { try await Task.sleep(for: .milliseconds(delayMs)) } catch { return }
+                withAnimation(.easeOut(duration: 0.35)) {
+                    splashGone = true
+                }
+            }
             .onAppear {
                 syncUserScope(auth.currentUser?.id, token: auth.sessionToken)
             }

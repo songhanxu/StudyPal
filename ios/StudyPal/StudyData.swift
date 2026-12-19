@@ -592,11 +592,11 @@ final class StudyStore: ObservableObject {
                 let qs = items.enumerated().map { qIdx, item in
                     Question(
                         id: "\(cid)-q\(qIdx + 1)",
-                        title: item.title.isEmpty ? "练习 \(qIdx + 1)" : item.title,
+                        title: item.title ?? "练习 \(qIdx + 1)",
                         prompt: item.prompt,
-                        focus: item.focus,
+                        focus: item.focus ?? lesson.title,
                         answer: item.answer,
-                        followUp: item.followUp,
+                        followUp: item.followUp ?? "",
                         interview: nil
                     )
                 }
@@ -738,38 +738,67 @@ final class StudyStore: ObservableObject {
             detail: "「\(subject)」· \(difficulty.rawValue) · 约 \(minutesPerLesson) 分钟/课，可自由浏览其他页面，完成后自动更新。"
         )
 
-        let req = CoachRequest.generateCoursePlan(
-            subject: subject,
-            goal: goal,
-            mode: mode,
-            lessonCount: lessonCount,
-            minutesPerLesson: minutesPerLesson,
-            difficulty: difficulty,
-            extraNote: extraNote
-        )
-
+        let provider = ai.mode
         courseGenerationTasks[targetID]?.cancel()
         courseGenerationTasks[targetID] = Task { [weak self] in
             guard let self else { return }
             defer { self.courseGenerationTasks.removeValue(forKey: targetID) }
+            var lessons: [GeneratedCoursePlan.LessonItem] = []
+            var title = subject
+            var issue: String?
             do {
-                let raw = try await ai.generate(req)
-                try Task.checkCancellation()
-                let plan = try GeneratedCoursePlan.parse(raw)
-                guard self.currentUserID == ownerAtStart else { return }
-                self.saveGeneratedCoursePlan(plan, into: targetID)
-                let qCount = plan.lessons.reduce(0) { $0 + ($1.questions?.count ?? 0) }
-                self.courseGenerationByPack[targetID] = .succeeded(
-                    title: "课程已生成：\(plan.trackTitle)",
-                    detail: "已新增 \(plan.lessons.count) 节课程与 \(qCount) 道配套练习，点击下方章节即可开始学习。"
-                )
+                // 端侧每课单独分配输出预算；在线模型只请求一次，避免额外扣费。
+                repeat {
+                    try Task.checkCancellation()
+                    guard self.currentUserID == ownerAtStart, ai.mode == provider else {
+                        throw CancellationError()
+                    }
+                    if provider == .local {
+                        self.courseGenerationByPack[targetID] = .running(
+                            title: "正在生成第 \(lessons.count + 1) / \(lessonCount) 课…",
+                            detail: "「\(subject)」· 正在编写讲解和配套练习，可浏览其他页面。"
+                        )
+                    }
+                    let request = CoachRequest.generateCoursePlan(
+                        subject: subject, goal: goal, mode: mode,
+                        lessonCount: lessonCount, minutesPerLesson: minutesPerLesson,
+                        difficulty: difficulty, extraNote: extraNote,
+                        previousTitles: provider == .local ? lessons.map(\.title) : nil
+                    )
+                    let raw = try await ai.generate(request)
+                    try Task.checkCancellation()
+                    let part = try GeneratedCoursePlan.parse(raw)
+                    if lessons.isEmpty { title = part.trackTitle }
+                    lessons.append(contentsOf: part.lessons.prefix(lessonCount - lessons.count))
+                } while provider == .local && lessons.count < lessonCount
             } catch is CancellationError {
-                self.courseGenerationByPack.removeValue(forKey: targetID)
+                if self.currentUserID == ownerAtStart {
+                    self.courseGenerationByPack.removeValue(forKey: targetID)
+                }
+                return
             } catch {
-                guard self.currentUserID == ownerAtStart else { return }
+                issue = error.localizedDescription
+            }
+            guard !Task.isCancelled, self.currentUserID == ownerAtStart,
+                  self.packs.contains(where: { $0.id == targetID }) else { return }
+            guard !lessons.isEmpty else {
                 self.courseGenerationByPack[targetID] = .failed(
                     title: "课程生成失败",
-                    message: error.localizedDescription
+                    message: issue ?? CoachError.courseFormat.localizedDescription
+                )
+                return
+            }
+            self.saveGeneratedCoursePlan(.init(trackTitle: title, lessons: lessons), into: targetID)
+            let qCount = lessons.reduce(0) { $0 + ($1.questions?.count ?? 0) }
+            if lessons.count < lessonCount {
+                self.courseGenerationByPack[targetID] = .failed(
+                    title: "已保存 \(lessons.count) / \(lessonCount) 课及 \(qCount) 道练习",
+                    message: (issue ?? "模型未返回其余完整课程。") + " 已保存的课程可直接学习，重新生成会新增一套课程。"
+                )
+            } else {
+                self.courseGenerationByPack[targetID] = .succeeded(
+                    title: "课程已生成：\(title)",
+                    detail: "已新增 \(lessons.count) 节课程与 \(qCount) 道配套练习，点击下方章节即可开始学习。"
                 )
             }
         }

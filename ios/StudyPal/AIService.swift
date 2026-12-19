@@ -118,7 +118,8 @@ struct CoachRequest: Identifiable {
         lessonCount: Int,
         minutesPerLesson: Int,
         difficulty: CourseDifficulty,
-        extraNote: String = ""
+        extraNote: String = "",
+        previousTitles: [String]? = nil
     ) -> Self {
         let count = min(max(lessonCount, 2), 7)
         let modeGuidance: String = {
@@ -146,23 +147,29 @@ struct CoachRequest: Identifiable {
         if !cleanGoal.isEmpty { userInput += "\n学习目标：\(cleanGoal)" }
         if !cleanExtra.isEmpty { userInput += "\n补充偏好：\(cleanExtra)" }
 
+        let requested = previousTitles == nil ? count : 1
+        if let previousTitles {
+            userInput += "\n本次只写第 \(previousTitles.count + 1) 课，承接前课并避免重复。已生成课名：" + previousTitles.joined(separator: "、")
+        }
+        let compact = requested >= 5
+
         return Self(
             title: "AI 生成课程大纲与内容",
             instruction: """
             你是「学伴」专业课程设计师。请根据用户的主题、课时数、单课时长与基础水平，设计一套循序渐进、可直接开始学习的中文结构化课程。
             \(modeGuidance)
-            仅返回严格合法的 JSON 对象（不要输出任何 Markdown 之外的多余解释），结构如下：
+            仅返回严格合法的 JSON 对象（禁止 Markdown、代码围栏或额外解释，字符串内部的引号和换行必须转义），结构如下：
             {
               "trackTitle": "阶段课程总标题（15字以内）",
               "lessons": [
                 {
-                  "title": "第 1 课：具体课名",
+                  "title": "具体课名",
                   "summary": "本课核心收获（40字以内）",
                   "sections": [
                     {
                       "title": "小节标题",
-                      "explanation": "清晰详实的讲解内容（120-260字，可分段）",
-                      "example": "贴合本学科的典型情景/例句/案例（80-180字）",
+                      "explanation": "清晰详实的讲解内容（\(compact ? "50-80" : "100-160")字）",
+                      "example": "贴合本学科的典型情景/例句/案例（\(compact ? "30-50" : "50-90")字）",
                       "takeaway": "一句话核心记忆点或表达要点"
                     }
                   ],
@@ -181,11 +188,11 @@ struct CoachRequest: Identifiable {
               ]
             }
             要求：
-            1. lessons 恰好包含 \(count) 课，每课包含 2 至 3 个 sections 和 2 道 questions；
+            1. 本次 lessons 恰好包含 \(requested) 课，每课包含 2 个 sections 和 2 道 questions，每题的答案不超过40字，其余短字段尽量不超过20字；
             2. 内容充实具体、避免空洞套话，确保用户打开就能直接学、直接练。
             """,
             input: userInput,
-            maxOutputTokens: 3_800,
+            maxOutputTokens: requested == 1 ? 2_048 : 4_096,
             grammar: CoachGrammar.coursePlan
         )
     }
@@ -280,24 +287,72 @@ struct GeneratedCoursePlan: Decodable {
         let takeaway: String?
     }
 
+    struct PracticeItem: Decodable {
+        let title: String?
+        let prompt: String
+        let focus: String?
+        let answer: String
+        let followUp: String?
+    }
+
     struct LessonItem: Decodable {
         let title: String
         let summary: String
         let sections: [SectionItem]
         let exercise: String?
         let criteria: String?
-        let questions: [GeneratedStudyMaterial.QuizItem]?
+        let questions: [PracticeItem]?
+
+        var isUsable: Bool {
+            func present(_ text: String) -> Bool {
+                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            return present(title) && !sections.isEmpty &&
+                sections.allSatisfy { present($0.explanation) } &&
+                questions?.allSatisfy { present($0.prompt) && present($0.answer) } == true &&
+                questions?.isEmpty == false
+        }
     }
 
     let trackTitle: String
     let lessons: [LessonItem]
 
     static func parse(_ output: String) throws -> Self {
-        guard let decoded = try? JSONDecoder().decode(Self.self, from: coachJSONData(output)),
-              !decoded.lessons.isEmpty else {
-            throw CoachError.studyMaterialFormat
+        let data = coachJSONData(output)
+        let decoder = JSONDecoder()
+        if let plan = try? decoder.decode(Self.self, from: data),
+           !plan.lessons.isEmpty, plan.lessons.allSatisfy(\.isUsable) {
+            return plan
         }
-        return decoded
+
+        // 在线接口可能在某一课中途截断。只保留能独立解码的完整课，不补写残缺字段。
+        guard let range = data.range(of: Data(#""lessons""#.utf8)),
+              let start = data[range.upperBound...].firstIndex(of: UInt8(ascii: "[")) else {
+            throw CoachError.courseFormat
+        }
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        var end: Int?
+        for i in data[(start + 1)...].indices {
+            let byte = data[i]
+            if escaped { escaped = false; continue }
+            if quoted && byte == UInt8(ascii: "\\") { escaped = true; continue }
+            if byte == UInt8(ascii: "\"") { quoted.toggle(); continue }
+            if quoted { continue }
+            if byte == UInt8(ascii: "]") && depth == 0 { break }
+            if byte == UInt8(ascii: "{") { depth += 1 }
+            if byte == UInt8(ascii: "}") {
+                depth -= 1
+                if depth == 0 { end = i }
+            }
+        }
+        guard let end,
+              let plan = try? decoder.decode(Self.self, from: data[...end] + Data("]}".utf8)),
+              !plan.lessons.isEmpty, plan.lessons.allSatisfy(\.isUsable) else {
+            throw CoachError.courseFormat
+        }
+        return plan
     }
 }
 
@@ -380,7 +435,7 @@ func coachJSONData(_ output: String) -> Data {
 }
 
 enum CoachError: LocalizedError {
-    case inputSize, response, followUpFormat, interviewFormat, studyMaterialFormat, outputLimit, contextLimit, modelLoad, inference
+    case inputSize, response, courseFormat, followUpFormat, interviewFormat, studyMaterialFormat, outputLimit, contextLimit, modelLoad, inference
     case notConfigured(String)
     case remote(String)
 
@@ -389,6 +444,7 @@ enum CoachError: LocalizedError {
         case .inputSize: return "输入需在 1 至 \(LocalModel.maxInputCharacters.formatted()) 字符之间。"
         case .response: return "AI 模型未返回可用文本，请重试。"
         case .interviewFormat: return "AI 模型生成的面试题缺少内容或出现重复，请重试当前步骤。"
+        case .courseFormat: return "模型没有返回完整的课程讲解和配套练习。请重试，或选择较少的课时。"
         case .studyMaterialFormat: return "AI 模型生成的知识卡片与自测题格式不完整，请精简资料后重试。"
         case .outputLimit: return "回答达到长度上限，请精简输入后重试。"
         case .contextLimit: return "输入超出当前模型的上下文容量，请精简输入后重试。"
@@ -424,8 +480,8 @@ enum CoachGrammar {
     """# + "\n" + strings
 
     static let coursePlan = #"""
-    root ::= "{" ws "\"trackTitle\":" ws str ws "," ws "\"lessons\":" ws "[" ws lesson (ws "," ws lesson){1,6} ws "]" ws "}"
-    lesson ::= "{" ws "\"title\":" ws str ws "," ws "\"summary\":" ws str ws "," ws "\"sections\":" ws "[" ws sec (ws "," ws sec){1,3} ws "]" ws "," ws "\"exercise\":" ws str ws "," ws "\"criteria\":" ws str ws "," ws "\"questions\":" ws "[" ws qitem (ws "," ws qitem){0,3} ws "]" ws "}"
+    root ::= "{" ws "\"trackTitle\":" ws str ws "," ws "\"lessons\":" ws "[" ws lesson ws "]" ws "}"
+    lesson ::= "{" ws "\"title\":" ws str ws "," ws "\"summary\":" ws str ws "," ws "\"sections\":" ws "[" ws sec ws "," ws sec ws "]" ws "," ws "\"exercise\":" ws str ws "," ws "\"criteria\":" ws str ws "," ws "\"questions\":" ws "[" ws qitem ws "," ws qitem ws "]" ws "}"
     sec ::= "{" ws "\"title\":" ws str ws "," ws "\"explanation\":" ws str ws "," ws "\"example\":" ws str ws "," ws "\"takeaway\":" ws str ws "}"
     qitem ::= "{" ws "\"title\":" ws str ws "," ws "\"prompt\":" ws str ws "," ws "\"focus\":" ws str ws "," ws "\"answer\":" ws str ws "," ws "\"followUp\":" ws str ws "}"
     """# + "\n" + strings
