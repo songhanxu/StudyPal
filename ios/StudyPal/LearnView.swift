@@ -5,6 +5,88 @@ private enum LearnPage: Hashable {
     case article(String, Int)
 }
 
+private struct CourseGroup<Content: View>: View {
+    @EnvironmentObject private var study: StudyStore
+    @AppStorage private var savedExpansion: Bool?
+    let newest: Bool
+    private var expanded: Bool { savedExpansion ?? newest }
+    @State private var confirmDeletion = false
+    @State private var deletionFailed = false
+    let track: CourseTrack
+    let packID: String
+    let ownerID: String
+    let content: () -> Content
+
+    init(track: CourseTrack, packID: String, ownerID: String, newest: Bool,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.track = track
+        self.packID = packID
+        self.ownerID = ownerID
+        self.content = content
+        self.newest = newest
+        _savedExpansion = AppStorage("course.expanded.\(ownerID).\(packID).\(track.id)")
+    }
+
+    var body: some View {
+        let done = track.chapters.filter { study.progress.lessons.contains($0.progressID) }.count
+        VStack(spacing: 10) {
+            HStack(spacing: 4) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { savedExpansion = !expanded }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .foregroundStyle(Color.wechatInk)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(track.title).font(.headline).multilineTextAlignment(.leading)
+                            Text("已完成 \(done) / \(track.chapters.count) 课")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? "已展开" : "已折叠")
+                Menu {
+                    Button("删除整套课程", systemImage: "trash", role: .destructive) {
+                        confirmDeletion = true
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3).foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("\(track.title)的更多操作")
+            }
+            .padding(.leading, 12)
+            .padding(.vertical, 6)
+            .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+            if expanded { content() }
+        }
+        .alert("删除「\(track.title)」？", isPresented: $confirmDeletion) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                do {
+                    try study.deleteCourse(track.id, packID: packID, ownerID: ownerID)
+                } catch {
+                    deletionFailed = true
+                }
+            }
+        } message: {
+            Text("将删除这套课程的 \(track.chapters.count) 节课、配套练习、相关进度和积分。其他课程及原始资料会保留。此操作无法撤销。")
+        }
+        .alert("未能删除课程", isPresented: $deletionFailed) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请检查当前学习空间和设备存储后重试。")
+        }
+    }
+}
+
 struct LearnView: View {
     @EnvironmentObject private var study: StudyStore
     @State private var path: [LearnPage] = []
@@ -27,29 +109,27 @@ struct LearnView: View {
                         if study.activeCourseGeneration?.isRunning != true {
                             emptyCourseCard
                         }
-                    } else {
+                    } else if study.activePack.isBuiltInTrial {
                         ForEach(study.courseTracks) { track in
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Text(track.title)
-                                        .font(.headline)
-                                        .accessibilityAddTraits(.isHeader)
-                                    Spacer()
-                                    if !study.activePack.isBuiltInTrial, track.id == study.courseTracks.first?.id {
-                                        Button {
-                                            showCourseGenerator = true
-                                        } label: {
-                                            Label("AI 加课", systemImage: "sparkles")
-                                                .font(.subheadline.weight(.medium))
-                                                .foregroundStyle(Color.wechatInk)
-                                        }
-                                    }
+                            Text(track.title).font(.headline).accessibilityAddTraits(.isHeader)
+                            chapterLinks(track)
+                        }
+                    } else {
+                        VStack(spacing: 12) {
+                            HStack {
+                                Text("我的课程").font(.headline)
+                                Spacer()
+                                Button { showCourseGenerator = true } label: {
+                                    Label("AI 加课", systemImage: "sparkles")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(Color.wechatInk)
                                 }
-                                ForEach(track.chapters) { chapter in
-                                    NavigationLink(value: LearnPage.contents(chapter.id)) {
-                                        chapterRow(chapter)
-                                    }
-                                    .buttonStyle(.plain)
+                            }
+                            ForEach(study.courseTracks.reversed()) { track in
+                                CourseGroup(track: track, packID: study.activePackID,
+                                            ownerID: study.currentUserID ?? "",
+                                            newest: track.id == study.courseTracks.last?.id) {
+                                    chapterLinks(track)
                                 }
                             }
                         }
@@ -75,6 +155,15 @@ struct LearnView: View {
             .sheet(isPresented: $showDocGenerator) {
                 NavigationStack { DocumentQuizGeneratorView() }
             }
+        }
+    }
+
+    private func chapterLinks(_ track: CourseTrack) -> some View {
+        ForEach(track.chapters) { chapter in
+            NavigationLink(value: LearnPage.contents(chapter.id)) {
+                chapterRow(chapter)
+            }
+            .buttonStyle(.plain)
         }
     }
 

@@ -171,19 +171,38 @@ final class SQLiteDatabase {
     }
 
     func run(_ sql: String, bind: (OpaquePointer) -> Void) throws {
+        try queue.sync { try runOnQueue(sql, bind: bind) }
+    }
+
+    typealias Statement = (sql: String, bind: (OpaquePointer) -> Void)
+
+    func transaction(_ statements: [Statement]) throws {
         try queue.sync {
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-                let msg = db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "prepare error"
-                throw DatabaseError.prepareFailed(msg)
+            try runOnQueue("BEGIN IMMEDIATE;") { _ in }
+            do {
+                for statement in statements {
+                    try runOnQueue(statement.sql, bind: statement.bind)
+                }
+                try runOnQueue("COMMIT;") { _ in }
+            } catch {
+                try? runOnQueue("ROLLBACK;") { _ in }
+                throw error
             }
-            defer { sqlite3_finalize(stmt) }
-            bind(stmt)
-            let rc = sqlite3_step(stmt)
-            if rc != SQLITE_DONE && rc != SQLITE_ROW {
-                let msg = db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "step error"
-                throw DatabaseError.executeFailed(msg)
-            }
+        }
+    }
+
+    private func runOnQueue(_ sql: String, bind: (OpaquePointer) -> Void) throws {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            let msg = db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "prepare error"
+            throw DatabaseError.prepareFailed(msg)
+        }
+        defer { sqlite3_finalize(stmt) }
+        bind(stmt)
+        let rc = sqlite3_step(stmt)
+        if rc != SQLITE_DONE && rc != SQLITE_ROW {
+            let msg = db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "step error"
+            throw DatabaseError.executeFailed(msg)
         }
     }
 

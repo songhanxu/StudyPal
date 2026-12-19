@@ -511,13 +511,7 @@ final class StudyStore: ObservableObject {
             questions: quizQuestions
         )
 
-        if targetPack.tracks.isEmpty {
-            targetPack.tracks = [CourseTrack(id: "track-ai", title: "我的资料课程", chapters: [courseChapter])]
-        } else {
-            var first = targetPack.tracks[0]
-            first = CourseTrack(id: first.id, title: first.title, chapters: first.chapters + [courseChapter])
-            targetPack.tracks[0] = first
-        }
+        targetPack.tracks.append(CourseTrack(id: "doc-\(chapterID)", title: courseChapter.title, chapters: [courseChapter]))
         targetPack.chapters.append(quizChapter)
         targetPack.updatedAt = Date()
 
@@ -1054,7 +1048,7 @@ final class StudyStore: ObservableObject {
                 icon: icon,
                 isBuiltInTrial: false,
                 isHidden: isHidden,
-                tracks: payload.tracks,
+                tracks: CourseTrack.separateDocuments(payload.tracks),
                 chapters: payload.chapters,
                 externalBank: payload.externalBank,
                 createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8)),
@@ -1066,10 +1060,38 @@ final class StudyStore: ObservableObject {
         packs = customPacks + [makeBuiltInTrialPack(isHidden: builtInHidden)]
     }
 
+    func deleteCourse(_ trackID: String, packID: String, ownerID: String) throws {
+        guard currentUserID == ownerID, activePackID == packID,
+              let index = packs.firstIndex(where: { $0.id == packID }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        var pack = packs[index]
+        var updated = progress
+        try pack.removeCourse(trackID, progress: &updated)
+        let payload = StudyPackPayload(tracks: pack.tracks, chapters: pack.chapters, externalBank: pack.externalBank)
+        let packData = try JSONEncoder().encode(payload)
+        let progressData = try JSONEncoder().encode(updated)
+        try db.transaction([
+            packStatement(pack, ownerID: ownerID, data: packData),
+            progressStatement(ownerID: ownerID, packID: packID, data: progressData)
+        ])
+        packs[index] = pack
+        progress = updated
+        dismissCourseGenerationStatus(for: packID)
+        syncPack(pack, data: packData)
+        syncProgress(packID: packID, data: progressData)
+    }
+
     private func saveCustomPackToDB(_ pack: StudyPack, ownerID: String) {
         let payload = StudyPackPayload(tracks: pack.tracks, chapters: pack.chapters, externalBank: pack.externalBank)
         guard let data = try? JSONEncoder().encode(payload) else { return }
-        try? db.run("""
+        let statement = packStatement(pack, ownerID: ownerID, data: data)
+        guard (try? db.run(statement.sql, bind: statement.bind)) != nil else { return }
+        syncPack(pack, data: data)
+    }
+
+    private func packStatement(_ pack: StudyPack, ownerID: String, data: Data) -> SQLiteDatabase.Statement {
+        return ("""
             INSERT INTO study_packs (id, owner_id, title, subtitle, mode, icon, is_builtin_trial, is_hidden, payload_json, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
             ON CONFLICT(owner_id, id) DO UPDATE SET
@@ -1080,7 +1102,7 @@ final class StudyStore: ObservableObject {
                 is_hidden = excluded.is_hidden,
                 payload_json = excluded.payload_json,
                 updated_at = excluded.updated_at;
-            """) { stmt in
+            """, { stmt in
             SQLiteDatabase.bindText(stmt, 1, pack.id)
             SQLiteDatabase.bindText(stmt, 2, ownerID)
             SQLiteDatabase.bindText(stmt, 3, pack.title)
@@ -1091,7 +1113,10 @@ final class StudyStore: ObservableObject {
             SQLiteDatabase.bindBlob(stmt, 8, data)
             sqlite3_bind_double(stmt, 9, pack.createdAt.timeIntervalSince1970)
             sqlite3_bind_double(stmt, 10, pack.updatedAt.timeIntervalSince1970)
-        }
+        })
+    }
+
+    private func syncPack(_ pack: StudyPack, data: Data) {
         if let token = sessionToken, let payloadJSON = String(data: data, encoding: .utf8) {
             let dto = SyncPackDTO(
                 id: pack.id,
@@ -1137,18 +1162,27 @@ final class StudyStore: ObservableObject {
 
     private func saveProgressToDB(_ progress: StudyProgress, ownerID: String, packID: String) {
         guard let data = try? JSONEncoder().encode(progress) else { return }
-        try? db.run("""
+        let statement = progressStatement(ownerID: ownerID, packID: packID, data: data)
+        guard (try? db.run(statement.sql, bind: statement.bind)) != nil else { return }
+        syncProgress(packID: packID, data: data)
+    }
+
+    private func progressStatement(ownerID: String, packID: String, data: Data) -> SQLiteDatabase.Statement {
+        return ("""
             INSERT INTO study_progress (owner_id, pack_id, progress_json, updated_at)
             VALUES (?, ?, ?, ?)
             ON CONFLICT(owner_id, pack_id) DO UPDATE SET
                 progress_json = excluded.progress_json,
                 updated_at = excluded.updated_at;
-            """) { stmt in
+            """, { stmt in
             SQLiteDatabase.bindText(stmt, 1, ownerID)
             SQLiteDatabase.bindText(stmt, 2, packID)
             SQLiteDatabase.bindBlob(stmt, 3, data)
             sqlite3_bind_double(stmt, 4, Date().timeIntervalSince1970)
-        }
+        })
+    }
+
+    private func syncProgress(packID: String, data: Data) {
         if let token = sessionToken, let json = String(data: data, encoding: .utf8) {
             let api = self.api
             Task { try? await api.upsertProgress(token: token, packID: packID, progressJSON: json) }
