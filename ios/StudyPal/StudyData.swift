@@ -108,6 +108,7 @@ final class StudyStore: ObservableObject {
     @Published private(set) var activePackID: String = StudyPack.builtInAgentTrialID
     @Published private(set) var progress: StudyProgress = StudyProgress()
     @Published private(set) var documents: [StudyDocument] = []
+    @Published private(set) var memories: [LearnerMemoryItem] = []
     @Published private(set) var courseGenerationByPack: [String: BackgroundGenerationState] = [:]
     @Published private(set) var quizGenerationByPack: [String: BackgroundGenerationState] = [:]
     @Published private(set) var latestGeneratedQuizChapterByPack: [String: Chapter] = [:]
@@ -436,6 +437,7 @@ final class StudyStore: ObservableObject {
             SQLiteDatabase.bindText(stmt, 6, doc.content)
             sqlite3_bind_double(stmt, 7, doc.createdAt.timeIntervalSince1970)
         }
+        LocalDocumentRAG.indexDocument(db: db, doc: doc, ownerID: userID)
         if let token = sessionToken {
             let dto = SyncDocumentDTO(
                 id: doc.id,
@@ -458,11 +460,82 @@ final class StudyStore: ObservableObject {
             SQLiteDatabase.bindText(stmt, 1, userID)
             SQLiteDatabase.bindText(stmt, 2, docID)
         }
+        LocalDocumentRAG.deleteChunks(db: db, docID: docID, ownerID: userID)
         if let token = sessionToken {
             let api = self.api
             Task { try? await api.deleteDocument(token: token, docID: docID) }
         }
         loadDocuments(ownerID: userID, packID: activePackID)
+    }
+
+    // MARK: - Learner Long-Term Memory & Context Assembly (RAG + Progress)
+
+    func addMemory(kind: LearnerMemoryItem.Kind, content: String, packID: String? = nil) {
+        guard let userID = currentUserID else { return }
+        let targetPackID = packID ?? activePackID
+        _ = LearnerMemoryStore.add(db: db, ownerID: userID, packID: targetPackID, kind: kind, content: content)
+        if targetPackID == activePackID {
+            memories = LearnerMemoryStore.load(db: db, ownerID: userID, packID: activePackID)
+        }
+    }
+
+    func deleteMemory(_ id: String) {
+        guard let userID = currentUserID else { return }
+        LearnerMemoryStore.delete(db: db, ownerID: userID, id: id)
+        memories = LearnerMemoryStore.load(db: db, ownerID: userID, packID: activePackID)
+    }
+
+    func clearMemories() {
+        guard let userID = currentUserID else { return }
+        LearnerMemoryStore.clear(db: db, ownerID: userID, packID: activePackID)
+        memories = []
+    }
+
+    /// Builds a compact, high-signal context block for the AI Coach combining:
+    /// 1) active study pack progress, 2) recent weak/mistake topics, 3) learner long-term memory, 4) local RAG document snippets.
+    func buildCoachContext(for query: String) -> String {
+        var lines: [String] = []
+        lines.append("- 学习空间：\(activePack.title)（\(activePack.mode.displayName)），课程进度 \(completedCourseCount)/\(courseChapters.count) 章，待复习 \(dueReviewQuestions.count) 题。")
+
+        let weakTopics = (dueReviewQuestions.isEmpty ? mistakes : dueReviewQuestions)
+            .prefix(5)
+            .map { $0.title }
+        if !weakTopics.isEmpty {
+            lines.append("- 近期薄弱/待复习主题：\(weakTopics.joined(separator: "、"))")
+        }
+
+        if !memories.isEmpty {
+            let memLines = memories.prefix(8).map { "[\($0.kind.label)] \($0.content)" }
+            lines.append("- 学习者长期记忆：\n  " + memLines.joined(separator: "\n  "))
+        }
+
+        if let userID = currentUserID {
+            // Ensure existing docs are indexed if added before RAG migration
+            for doc in documents {
+                let existing = LocalDocumentRAG.retrieve(db: db, ownerID: userID, packID: activePackID, query: doc.title, limit: 1)
+                if existing.isEmpty {
+                    LocalDocumentRAG.indexDocument(db: db, doc: doc, ownerID: userID)
+                }
+            }
+            let retrieved = LocalDocumentRAG.retrieve(
+                db: db,
+                ownerID: userID,
+                packID: activePackID,
+                query: query,
+                limit: 3
+            )
+            if !retrieved.isEmpty {
+                let snippets = retrieved.map { chunk in
+                    "《\(chunk.docTitle)》片段：\(chunk.content.prefix(380))"
+                }
+                lines.append("- 资料库相关参考片段（回答时可引用）：\n  " + snippets.joined(separator: "\n  "))
+            } else if !documents.isEmpty {
+                let titles = documents.prefix(5).map(\.title).joined(separator: "、")
+                lines.append("- 空间已导入资料：\(titles)")
+            }
+        }
+
+        return lines.joined(separator: "\n")
     }
 
     /// Saves an AI-generated course chapter and quiz chapter into the active pack.
@@ -742,8 +815,8 @@ final class StudyStore: ObservableObject {
 
         let ownerAtStart = currentUserID
         courseGenerationByPack[targetID] = .running(
-            title: "正在生成 \(lessonCount) 节课程与配套练习…",
-            detail: "「\(subject)」· \(difficulty.rawValue) · 约 \(minutesPerLesson) 分钟/课，可自由浏览其他页面，完成后自动更新。"
+            title: "正在规划 \(lessonCount) 节课程大纲…",
+            detail: "「\(subject)」· \(difficulty.rawValue) · 约 \(minutesPerLesson) 分钟/课，完成后将逐课实时落库，第 1 课生成好就能立刻开始学。"
         )
 
         let provider = ai.mode
@@ -751,65 +824,215 @@ final class StudyStore: ObservableObject {
         courseGenerationTasks[targetID] = Task { [weak self] in
             guard let self else { return }
             defer { self.courseGenerationTasks.removeValue(forKey: targetID) }
-            var lessons: [GeneratedCoursePlan.LessonItem] = []
-            var title = subject
-            var issue: String?
+
+            // Phase 1 (Plan): fast outline generation
+            let outlineReq = CoachRequest.generateCourseOutline(
+                subject: subject,
+                goal: goal,
+                mode: mode,
+                lessonCount: lessonCount,
+                minutesPerLesson: minutesPerLesson,
+                difficulty: difficulty,
+                extraNote: extraNote
+            )
+
+            let outline: GeneratedCourseOutline
             do {
-                // 端侧每课单独分配输出预算；在线模型只请求一次，避免额外扣费。
-                repeat {
-                    try Task.checkCancellation()
-                    guard self.currentUserID == ownerAtStart, ai.mode == provider else {
-                        throw CancellationError()
-                    }
-                    if provider == .local {
-                        self.courseGenerationByPack[targetID] = .running(
-                            title: "正在生成第 \(lessons.count + 1) / \(lessonCount) 课…",
-                            detail: "「\(subject)」· 正在编写讲解和配套练习，可浏览其他页面。"
-                        )
-                    }
-                    let request = CoachRequest.generateCoursePlan(
-                        subject: subject, goal: goal, mode: mode,
-                        lessonCount: lessonCount, minutesPerLesson: minutesPerLesson,
-                        difficulty: difficulty, extraNote: extraNote,
-                        previousTitles: provider == .local ? lessons.map(\.title) : nil
-                    )
-                    let raw = try await ai.generate(request)
-                    try Task.checkCancellation()
-                    let part = try GeneratedCoursePlan.parse(raw)
-                    if lessons.isEmpty { title = part.trackTitle }
-                    lessons.append(contentsOf: part.lessons.prefix(lessonCount - lessons.count))
-                } while provider == .local && lessons.count < lessonCount
+                try Task.checkCancellation()
+                outline = try await ai.generateJSON(outlineReq, parse: GeneratedCourseOutline.parse)
             } catch is CancellationError {
                 if self.currentUserID == ownerAtStart {
                     self.courseGenerationByPack.removeValue(forKey: targetID)
                 }
                 return
             } catch {
-                issue = error.localizedDescription
+                guard self.currentUserID == ownerAtStart else { return }
+                self.courseGenerationByPack[targetID] = .failed(
+                    title: "课程大纲规划失败",
+                    message: error.localizedDescription
+                )
+                return
             }
+
+            let trackTitle = outline.trackTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? subject
+                : outline.trackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let plannedLessons = Array(outline.lessons.prefix(lessonCount))
+            let trackID = "track-\(UUID().uuidString.prefix(6))"
+            var savedLessons = 0
+            var savedQuestions = 0
+            var issue: String?
+
+            // Phase 2 (Progressive Execute): generate & persist each lesson immediately so the user can start reading lesson 1 right away.
+            for (idx, brief) in plannedLessons.enumerated() {
+                do {
+                    try Task.checkCancellation()
+                    guard self.currentUserID == ownerAtStart, ai.mode == provider else {
+                        throw CancellationError()
+                    }
+                    self.courseGenerationByPack[targetID] = .running(
+                        title: savedLessons == 0
+                            ? "正在编写第 1 / \(plannedLessons.count) 课…"
+                            : "已就绪 \(savedLessons) / \(plannedLessons.count) 课，正在编写第 \(idx + 1) 课…",
+                        detail: "「\(brief.title)」· 已生成的课程已出现在下方，可直接点开学习。"
+                    )
+
+                    let lessonReq = CoachRequest.generateSingleLesson(
+                        subject: subject,
+                        trackTitle: trackTitle,
+                        lessonTitle: brief.title,
+                        lessonSummary: brief.summary,
+                        lessonIndex: idx + 1,
+                        totalLessons: plannedLessons.count,
+                        mode: mode,
+                        minutesPerLesson: minutesPerLesson,
+                        difficulty: difficulty
+                    )
+                    let lesson = try await ai.generateJSON(lessonReq, parse: GeneratedCoursePlan.LessonItem.parseSingle)
+                    try Task.checkCancellation()
+                    guard self.currentUserID == ownerAtStart,
+                          self.packs.contains(where: { $0.id == targetID }) else { return }
+
+                    self.appendProgressiveLesson(
+                        lesson,
+                        trackID: trackID,
+                        trackTitle: trackTitle,
+                        lessonNumber: idx + 1,
+                        into: targetID
+                    )
+                    savedLessons += 1
+                    savedQuestions += lesson.questions?.count ?? 0
+                } catch is CancellationError {
+                    if self.currentUserID == ownerAtStart {
+                        self.courseGenerationByPack.removeValue(forKey: targetID)
+                    }
+                    return
+                } catch {
+                    issue = error.localizedDescription
+                    break
+                }
+            }
+
             guard !Task.isCancelled, self.currentUserID == ownerAtStart,
                   self.packs.contains(where: { $0.id == targetID }) else { return }
-            guard !lessons.isEmpty else {
+
+            if savedLessons == 0 {
                 self.courseGenerationByPack[targetID] = .failed(
                     title: "课程生成失败",
                     message: issue ?? CoachError.courseFormat.localizedDescription
                 )
-                return
-            }
-            self.saveGeneratedCoursePlan(.init(trackTitle: title, lessons: lessons), into: targetID)
-            let qCount = lessons.reduce(0) { $0 + ($1.questions?.count ?? 0) }
-            if lessons.count < lessonCount {
+            } else if savedLessons < plannedLessons.count {
                 self.courseGenerationByPack[targetID] = .failed(
-                    title: "已保存 \(lessons.count) / \(lessonCount) 课及 \(qCount) 道练习",
-                    message: (issue ?? "模型未返回其余完整课程。") + " 已保存的课程可直接学习，重新生成会新增一套课程。"
+                    title: "已保存 \(savedLessons) / \(plannedLessons.count) 课及 \(savedQuestions) 道练习",
+                    message: (issue ?? "后续课时生成中断。") + " 已保存的课程可直接学习。"
                 )
             } else {
                 self.courseGenerationByPack[targetID] = .succeeded(
-                    title: "课程已生成：\(title)",
-                    detail: "已新增 \(lessons.count) 节课程与 \(qCount) 道配套练习，点击下方章节即可开始学习。"
+                    title: "课程已全部生成：\(trackTitle)",
+                    detail: "已新增 \(savedLessons) 节课程与 \(savedQuestions) 道配套练习，点击下方章节即可开始学习。"
                 )
             }
         }
+    }
+
+    private func appendProgressiveLesson(
+        _ lesson: GeneratedCoursePlan.LessonItem,
+        trackID: String,
+        trackTitle: String,
+        lessonNumber: Int,
+        into packID: String
+    ) {
+        guard let userID = currentUserID else { return }
+        guard var targetPack = packs.first(where: { $0.id == packID }) else { return }
+        if targetPack.isBuiltInTrial {
+            guard let created = createPack(
+                title: trackTitle.isEmpty ? "AI 定制课程" : trackTitle,
+                subtitle: "由 AI 渐进式规划生成",
+                mode: .general
+            ) else { return }
+            targetPack = created
+        }
+
+        let cid = "ai-\(trackID.suffix(6))-l\(lessonNumber)-\(UUID().uuidString.prefix(4))"
+        let sections = lesson.sections.enumerated().map { sIdx, sec in
+            CourseChapter.Section(
+                title: sec.title.isEmpty ? "第 \(sIdx + 1) 节" : sec.title,
+                explanation: sec.explanation,
+                example: sec.example,
+                code: nil,
+                topics: nil,
+                details: nil,
+                takeaway: sec.takeaway?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? sec.takeaway : nil
+            )
+        }
+        let fallbackSection = CourseChapter.Section(
+            title: "核心精讲",
+            explanation: lesson.summary,
+            example: "",
+            code: nil,
+            topics: nil,
+            details: nil,
+            takeaway: nil
+        )
+        let courseChapter = CourseChapter(
+            id: cid,
+            title: lesson.title.isEmpty ? "第 \(lessonNumber) 课" : lesson.title,
+            icon: targetPack.icon,
+            summary: lesson.summary,
+            sections: sections.isEmpty ? [fallbackSection] : sections,
+            exercise: (lesson.exercise?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? lesson.exercise!
+                : "合上笔记，用自己的话复述本课核心要点并完成配套练习。",
+            criteria: (lesson.criteria?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? lesson.criteria!
+                : "能够清晰表达本课要点，并独立完成全部课后练习题。",
+            reference: nil,
+            nowcoderIDs: nil
+        )
+
+        if let existingTrackIdx = targetPack.tracks.firstIndex(where: { $0.id == trackID }) {
+            let existing = targetPack.tracks[existingTrackIdx]
+            targetPack.tracks[existingTrackIdx] = CourseTrack(
+                id: existing.id,
+                title: existing.title,
+                chapters: existing.chapters + [courseChapter]
+            )
+        } else {
+            targetPack.tracks.append(CourseTrack(
+                id: trackID,
+                title: trackTitle,
+                chapters: [courseChapter]
+            ))
+        }
+
+        if let items = lesson.questions, !items.isEmpty {
+            let qs = items.enumerated().map { qIdx, item in
+                let qTitle = item.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return Question(
+                    id: "\(cid)-q\(qIdx + 1)",
+                    title: qTitle.isEmpty ? "练习 \(qIdx + 1)" : qTitle,
+                    prompt: item.prompt,
+                    focus: item.focus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? item.focus! : courseChapter.title,
+                    answer: item.answer,
+                    followUp: item.followUp ?? "",
+                    interview: nil
+                )
+            }
+            targetPack.chapters.append(
+                Chapter(
+                    id: cid,
+                    title: courseChapter.title,
+                    icon: targetPack.icon,
+                    summary: lesson.summary,
+                    questions: qs
+                )
+            )
+        }
+
+        targetPack.updatedAt = Date()
+        saveCustomPackToDB(targetPack, ownerID: userID)
+        loadPacks(for: userID)
+        reloadActivePackState()
     }
 
     func startTopicQuizGeneration(
@@ -854,9 +1077,8 @@ final class StudyStore: ObservableObject {
             guard let self else { return }
             defer { self.quizGenerationTasks.removeValue(forKey: targetID) }
             do {
-                let raw = try await ai.generate(req)
+                let quiz = try await ai.generateJSON(req, parse: GeneratedTopicQuiz.parse)
                 try Task.checkCancellation()
-                let quiz = try GeneratedTopicQuiz.parse(raw)
                 guard self.currentUserID == ownerAtStart else { return }
                 if let chapter = self.saveGeneratedTopicQuiz(quiz) {
                     self.latestGeneratedQuizChapterByPack[targetID] = chapter
@@ -1159,6 +1381,7 @@ final class StudyStore: ObservableObject {
         }
         progress = loadProgressFromDB(ownerID: userID, packID: activePackID)
         loadDocuments(ownerID: userID, packID: activePackID)
+        memories = LearnerMemoryStore.load(db: db, ownerID: userID, packID: activePackID)
     }
 
     private func loadProgressFromDB(ownerID: String, packID: String) -> StudyProgress {

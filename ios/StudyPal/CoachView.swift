@@ -116,6 +116,15 @@ struct CoachView: View {
                     } label: {
                         Label("导入个人资料生成课程（可选）", systemImage: "doc.text.magnifyingglass")
                     }
+                    NavigationLink {
+                        LearnerMemoryView()
+                    } label: {
+                        LabeledContent {
+                            Text("\(study.memories.count) 条")
+                        } label: {
+                            Label("学习记忆库", systemImage: "brain.head.profile")
+                        }
+                    }
                     Button {
                         request = .plan(mistakes: study.dueReviewQuestions.isEmpty ? study.mistakes : study.dueReviewQuestions, subject: study.activePack.title)
                     } label: {
@@ -234,15 +243,49 @@ private struct CoachChatThread: View {
                     }
 
                     if isSending {
+                        if !chat.streamingText.isEmpty {
+                            HStack {
+                                CoachMarkdown(chat.streamingText)
+                                    .textSelection(.enabled)
+                                    .font(.body)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .background(Color.studyCard, in: RoundedRectangle(cornerRadius: 14))
+                                Spacer(minLength: 40)
+                            }
+                            .id("typing")
+                        } else {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("AI 教练思考中…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(12)
+                            .background(Color.chatCard, in: RoundedRectangle(cornerRadius: 12))
+                            .id("typing")
+                        }
+                    }
+
+                    if let actionNotice = chat.lastActionNotice {
                         HStack(spacing: 8) {
-                            ProgressView()
-                            Text("AI 教练思考中…")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                            Image(systemName: "sparkles")
+                                .foregroundStyle(Color.wechatInk)
+                            Text(actionNotice)
+                                .font(.footnote)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Button {
+                                chat.lastActionNotice = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
                         }
                         .padding(12)
-                        .background(Color.chatCard, in: RoundedRectangle(cornerRadius: 12))
-                        .id("typing")
+                        .background(Color.wechat.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     }
 
                     if let errorMessage = chat.errorMessage {
@@ -384,14 +427,70 @@ private struct CoachChatThread: View {
             return
         }
 
+        let contextSummary = study.buildCoachContext(for: text)
         let req = CoachRequest.freeChat(
             subject: study.activePack.title,
             mode: study.activePack.mode,
             history: messages,
-            userMessage: text
+            userMessage: text,
+            contextSummary: contextSummary,
+            enableTools: true
         )
         let model = ai
-        if chat.send(text, generate: { try await model.generate(req) }) {
+        let activeStudy = study
+        let pack = study.activePack
+        let accepted = chat.sendStreaming(
+            text,
+            stream: { onDelta in
+                try await model.generateStreaming(req, onDelta: onDelta)
+            },
+            onActions: { actions in
+                var executed: [String] = []
+                for action in actions {
+                    switch action.tool {
+                    case "create_quiz":
+                        let focus = action.focusTopic?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let count = min(max(action.count ?? 3, 3), 8)
+                        activeStudy.startTopicQuizGeneration(
+                            subject: pack.title,
+                            focusTopic: focus,
+                            mode: pack.mode,
+                            count: count,
+                            difficulty: .intermediate,
+                            using: model
+                        )
+                        executed.append("已触发后台生成 \(count) 道专项练习（前往「练习」页查看）")
+
+                    case "add_lesson":
+                        let topic = action.topic?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let mins = action.minutes ?? 15
+                        activeStudy.startCourseGeneration(
+                            subject: pack.title,
+                            goal: pack.subtitle,
+                            mode: pack.mode,
+                            lessonCount: 1,
+                            minutesPerLesson: mins,
+                            difficulty: .intermediate,
+                            extraNote: topic,
+                            using: model
+                        )
+                        executed.append("已触发后台新增 1 节课程（前往「学习」页查看）")
+
+                    case "save_memory":
+                        if let content = action.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
+                            let kind = action.kind.flatMap(LearnerMemoryItem.Kind.init(rawValue:)) ?? .weakness
+                            activeStudy.addMemory(kind: kind, content: content, packID: pack.id)
+                            executed.append("已记住[\(kind.label)]：\(content)")
+                        }
+
+                    default:
+                        break
+                    }
+                }
+                return executed.isEmpty ? nil : executed.joined(separator: "；")
+            }
+        )
+        if accepted {
             draft = ""
         }
     }
@@ -604,9 +703,15 @@ struct CoachResultView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let output {
+                if let output, !output.isEmpty {
                     CoachMarkdown(output).studyCard()
-                    ShareLink(item: output) { Label("分享结果", systemImage: "square.and.arrow.up") }
+                    if job != nil {
+                        ProgressView("正在持续生成…")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ShareLink(item: output) { Label("分享结果", systemImage: "square.and.arrow.up") }
+                    }
                 } else if job != nil {
                     ProgressView("正在生成…").studyCard()
                 } else if ai.isReady {
@@ -644,10 +749,16 @@ struct CoachResultView: View {
 
     private func generate() {
         error = nil
+        output = nil
         job = Task {
             defer { job = nil }
+            var buffer = ""
             do {
-                output = try await ai.generate(request)
+                let final = try await ai.generateStreaming(request) { delta in
+                    buffer += delta
+                    output = buffer
+                }
+                output = final
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
@@ -666,7 +777,7 @@ struct ModelSetupView: View {
             Section {
                 Picker("AI 引擎模式", selection: $ai.mode) {
                     ForEach(AIProviderMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+                        Text(mode.shortLabel).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -677,6 +788,10 @@ struct ModelSetupView: View {
             }
 
             switch ai.mode {
+            case .auto:
+                autoRoutingSection
+                officialSection
+                localSection
             case .official:
                 officialSection
             case .custom:
@@ -687,12 +802,24 @@ struct ModelSetupView: View {
         }
         .navigationTitle("AI 模型设置")
         .onAppear {
-            if ai.mode == .official {
+            if ai.mode == .official || ai.mode == .auto {
                 Task { await ai.refreshOfficialStatus() }
             }
         }
         .fileImporter(isPresented: $showingFilePicker, allowedContentTypes: [ModelSetup.fileType],
                       onCompletion: ai.importFile)
+    }
+
+    @ViewBuilder
+    private var autoRoutingSection: some View {
+        Section {
+            LabeledContent("当前自动选择", value: ai.resolvedAutoMode.title)
+            LabeledContent("云端回退保障", value: ai.model != nil ? "已安装端侧离线模型" : "未安装端侧模型")
+        } header: {
+            Text("端云智能路由")
+        } footer: {
+            Text("智能路由策略：若已配置自定义模型则优先使用；否则优先使用官方试用模型；当断网、额度用完或网络波动时，如本机已安装端侧模型将自动无缝回退离线推理。")
+        }
     }
 
     @ViewBuilder
@@ -843,6 +970,82 @@ struct ModelSetupView: View {
         case nil:
             Button("下载模型（魔搭）") { ai.download() }
             Button("从「文件」导入官方 GGUF") { showingFilePicker = true }
+        }
+    }
+}
+
+// MARK: - Learner Long-Term Memory Management
+
+struct LearnerMemoryView: View {
+    @EnvironmentObject private var study: StudyStore
+    @State private var newKind: LearnerMemoryItem.Kind = .preference
+    @State private var newContent = ""
+    @State private var confirmClear = false
+
+    var body: some View {
+        List {
+            Section {
+                Picker("记忆类型", selection: $newKind) {
+                    ForEach(LearnerMemoryItem.Kind.allCases) { kind in
+                        Text(kind.label).tag(kind)
+                    }
+                }
+                TextField("例如：希望优先练美式日常口语 / 容易混淆虚拟语气", text: $newContent)
+                Button("添加学习记忆") {
+                    study.addMemory(kind: newKind, content: newContent)
+                    newContent = ""
+                }
+                .disabled(newContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } header: {
+                Text("手动补充（当前空间：\(study.activePack.title)）")
+            } footer: {
+                Text("AI 教练在陪练对话中也会自动沉淀你的薄弱点与偏好，并按空间隔离保存在本机 SQLite 中，供后续对话个性化参考。")
+            }
+
+            Section("已记录的学习记忆（\(study.memories.count) 条）") {
+                if study.memories.isEmpty {
+                    Text("暂无记忆。和 AI 教练多聊几句，或在上方手动添加你的学习偏好与薄弱点。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(study.memories) { item in
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: item.kind.symbol)
+                                .foregroundStyle(Color.wechatInk)
+                                .frame(width: 22)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.kind.label)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.wechatInk)
+                                Text(item.content)
+                                    .font(.subheadline)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        .swipeActions(edge: .trailing) {
+                            Button("删除", role: .destructive) {
+                                study.deleteMemory(item.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("学习记忆库")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !study.memories.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("清空") { confirmClear = true }
+                }
+            }
+        }
+        .alert("清空当前空间的学习记忆？", isPresented: $confirmClear) {
+            Button("取消", role: .cancel) {}
+            Button("清空", role: .destructive) { study.clearMemories() }
+        } message: {
+            Text("将删除「\(study.activePack.title)」的全部本机记忆条目，其他学习空间不受影响。")
         }
     }
 }

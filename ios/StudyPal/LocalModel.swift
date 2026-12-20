@@ -14,6 +14,10 @@ actor LocalModel {
     }
 
     func generate(_ request: CoachRequest) throws -> String {
+        try generate(request, onDelta: nil)
+    }
+
+    func generate(_ request: CoachRequest, onDelta: (@Sendable (String) -> Void)?) throws -> String {
         try Task.checkCancellation()
         guard !request.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               request.input.count <= Self.maxInputCharacters else { throw CoachError.inputSize }
@@ -67,6 +71,7 @@ actor LocalModel {
         }
 
         var bytes = [UInt8]()
+        var emittedUTF8Count = 0
         var piece = [CChar](repeating: 0, count: 128)
         let vocabCount = Int(llama_vocab_n_tokens(model.vocab))
         var candidates = [llama_token_data](repeating: .init(), count: vocabCount)
@@ -85,6 +90,13 @@ actor LocalModel {
             }
             guard length > 0 else { throw CoachError.inference }
             bytes.append(contentsOf: piece.prefix(Int(length)).map { UInt8(bitPattern: $0) })
+            if let onDelta {
+                let slice = Array(bytes[emittedUTF8Count...])
+                if let valid = String(bytes: slice, encoding: .utf8), !valid.isEmpty {
+                    emittedUTF8Count = bytes.count
+                    onDelta(valid)
+                }
+            }
             if index + 1 < outputLimit {
                 try withUnsafeMutablePointer(to: &token) { pointer in
                     guard llama_decode(context, llama_batch_get_one(pointer, 1)) == 0 else {

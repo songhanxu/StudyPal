@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum AIProviderMode: String, CaseIterable, Identifiable {
+    case auto
     case official
     case custom
     case local
@@ -12,6 +13,7 @@ enum AIProviderMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .auto: return "智能路由"
         case .official: return "官方试用"
         case .custom: return "自定义模型"
         case .local: return "端侧模型"
@@ -20,6 +22,7 @@ enum AIProviderMode: String, CaseIterable, Identifiable {
 
     var shortLabel: String {
         switch self {
+        case .auto: return "智能"
         case .official: return "官方"
         case .custom: return "自定义"
         case .local: return "端侧"
@@ -28,6 +31,7 @@ enum AIProviderMode: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .auto: return "bolt.badge.automatic"
         case .official: return "sparkles"
         case .custom: return "slider.horizontal.3"
         case .local: return "iphone"
@@ -187,6 +191,101 @@ private enum CustomOpenAIClient {
         guard !cleaned.isEmpty else { throw CoachError.response }
         return cleaned
     }
+
+    static func generateStream(
+        _ request: CoachRequest,
+        baseURL: String,
+        apiKey: String,
+        model: String,
+        onDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> String {
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !trimmedBase.isEmpty, !trimmedModel.isEmpty else {
+            throw CoachError.notConfigured("请先填写自定义模型的接口地址（Base URL）和模型名称。")
+        }
+
+        let endpointString = trimmedBase.hasSuffix("/chat/completions")
+            ? trimmedBase
+            : "\(trimmedBase)/chat/completions"
+        guard let url = URL(string: endpointString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            throw CoachError.notConfigured("自定义模型的接口地址无效，请输入以 https:// 或 http:// 开头的地址。")
+        }
+
+        let systemPrompt = """
+        你是「学伴」学习教练，善于用清晰的中文讲解任意学科知识并引导练习。
+        \(request.instruction)
+        """
+        let maxTokens = min(max(request.maxOutputTokens ?? 1_500, 128), 4_096)
+        let body: [String: Any] = [
+            "model": trimmedModel,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": request.input],
+            ],
+            "temperature": 0.45,
+            "max_tokens": maxTokens,
+            "stream": true,
+        ]
+
+        var urlReq = URLRequest(url: url)
+        urlReq.httpMethod = "POST"
+        urlReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlReq.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        if !trimmedKey.isEmpty {
+            urlReq.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await session.bytes(for: urlReq)
+        } catch {
+            throw CoachError.remote("无法连接自定义模型：\(error.localizedDescription)")
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw CoachError.remote("自定义模型返回了无效的 HTTP 响应。")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            var errData = Data()
+            for try await b in bytes { errData.append(b) }
+            if let obj = try? JSONSerialization.jsonObject(with: errData) as? [String: Any],
+               let errDict = obj["error"] as? [String: Any],
+               let message = errDict["message"] as? String, !message.isEmpty {
+                throw CoachError.remote("自定义模型调用失败（HTTP \(http.statusCode)）：\(message)")
+            }
+            throw CoachError.remote("自定义模型调用失败（HTTP \(http.statusCode)），请检查接口地址、API Key 和模型名称。")
+        }
+
+        var accumulated = ""
+        for try await rawLine in bytes.lines {
+            try Task.checkCancellation()
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.hasPrefix("data:") else { continue }
+            let dataStr = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !dataStr.isEmpty, dataStr != "[DONE]",
+                  let data = dataStr.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let choices = obj["choices"] as? [[String: Any]],
+                  let deltaObj = choices.first?["delta"] as? [String: Any],
+                  let delta = deltaObj["content"] as? String, !delta.isEmpty else {
+                continue
+            }
+            accumulated += delta
+            await onDelta(delta)
+        }
+
+        let cleaned = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { throw CoachError.response }
+        return cleaned
+    }
 }
 
 @MainActor
@@ -252,17 +351,40 @@ final class ModelSetup: ObservableObject {
 
     // MARK: - Derived Status
 
+    var isCustomConfigured: Bool {
+        !customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !customModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var isOfficialReady: Bool {
+        guard sessionToken != nil else { return false }
+        if let status = officialStatus {
+            return status.available && (status.isUnlimited || (status.remainingToday ?? 0) > 0)
+        }
+        return true
+    }
+
+    /// Resolves the concrete engine for `.auto` mode (Hybrid Routing):
+    /// Custom (if configured) -> Official (if online & quota available) -> On-device Local fallback.
+    var resolvedAutoMode: AIProviderMode {
+        if isCustomConfigured { return .custom }
+        if isOfficialReady { return .official }
+        if model != nil { return .local }
+        return .official
+    }
+
+    var effectiveMode: AIProviderMode {
+        mode == .auto ? resolvedAutoMode : mode
+    }
+
     var isReady: Bool {
         switch mode {
+        case .auto:
+            return isCustomConfigured || isOfficialReady || model != nil
         case .official:
-            guard sessionToken != nil else { return false }
-            if let status = officialStatus {
-                return status.available && (status.isUnlimited || (status.remainingToday ?? 0) > 0)
-            }
-            return true
+            return isOfficialReady
         case .custom:
-            return !customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-                   !customModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return isCustomConfigured
         case .local:
             return model != nil
         }
@@ -270,6 +392,13 @@ final class ModelSetup: ObservableObject {
 
     var activeEngineTitle: String {
         switch mode {
+        case .auto:
+            switch resolvedAutoMode {
+            case .custom: return "智能 · \(customModel.trimmingCharacters(in: .whitespacesAndNewlines))"
+            case .official: return "智能 · \(officialStatus?.modelName ?? "官方模型")"
+            case .local: return "智能 · 端侧离线"
+            case .auto: return "智能路由"
+            }
         case .official:
             return officialStatus?.modelName ?? "学伴官方模型（试用）"
         case .custom:
@@ -282,6 +411,19 @@ final class ModelSetup: ObservableObject {
 
     var activeEngineSubtitle: String {
         switch mode {
+        case .auto:
+            let fallback = model != nil ? " · 断网自动切端侧" : ""
+            switch resolvedAutoMode {
+            case .custom: return "优先自定义接口\(fallback)"
+            case .official:
+                if let status = officialStatus {
+                    if status.isUnlimited { return "管理员不限次\(fallback)" }
+                    return "官方剩余 \(status.remainingToday ?? 0)/\(status.dailyLimit) 次\(fallback)"
+                }
+                return "优先官方模型\(fallback)"
+            case .local: return "当前已自动切至端侧离线运行"
+            case .auto: return "端云协同自动调度"
+            }
         case .official:
             if let status = officialStatus {
                 if !status.available {
@@ -302,6 +444,8 @@ final class ModelSetup: ObservableObject {
 
     var setupHint: String {
         switch mode {
+        case .auto:
+            return "当前没有可用的云端或端侧模型，请登录账号、配置自定义模型或安装端侧模型。"
         case .official:
             if sessionToken == nil {
                 return "请先登录账号后再使用官方试用模型。"
@@ -325,8 +469,8 @@ final class ModelSetup: ObservableObject {
     }
 
     var privacyNotice: String {
-        switch mode {
-        case .official:
+        switch effectiveMode {
+        case .official, .auto:
             return "当前使用官方云端模型，本次输入会加密发送至学伴推理代理（服务端仅统计次数，不保存你的简历或作答内容）。"
         case .custom:
             return "当前使用自定义云端模型，本次输入将由本机直接发送至你配置的接口地址，不经过学伴服务器。"
@@ -336,8 +480,8 @@ final class ModelSetup: ObservableObject {
     }
 
     var generateButtonLabel: String {
-        switch mode {
-        case .official: return "使用官方模型生成"
+        switch effectiveMode {
+        case .official, .auto: return "使用官方模型生成"
         case .custom: return "使用自定义模型生成"
         case .local: return "在设备上生成"
         }
@@ -417,7 +561,7 @@ final class ModelSetup: ObservableObject {
         }
     }
 
-    // MARK: - Unified AI Generation
+    // MARK: - Unified AI Generation (with Hybrid Routing, Streaming & JSON Self-Healing)
 
     func generate(_ request: CoachRequest) async throws -> String {
         try Task.checkCancellation()
@@ -426,14 +570,75 @@ final class ModelSetup: ObservableObject {
             throw CoachError.inputSize
         }
 
-        switch mode {
+        let target = effectiveMode
+        do {
+            return try await runGenerate(request, via: target)
+        } catch {
+            // Hybrid routing: if `.auto` failed on cloud and local model is installed, seamlessly fall back to local
+            if mode == .auto, target != .local, !Task.isCancelled, let localModel = model {
+                return try await localModel.generate(request)
+            }
+            throw error
+        }
+    }
+
+    /// Generates structured JSON with 1 automatic self-healing repair pass if parsing fails.
+    func generateJSON<T>(_ request: CoachRequest, parse: (String) throws -> T) async throws -> T {
+        let firstRaw = try await generate(request)
+        do {
+            return try parse(firstRaw)
+        } catch {
+            try Task.checkCancellation()
+            let repair = CoachRequest(
+                title: "修复 JSON 格式",
+                instruction: """
+                你刚才输出的 JSON 格式不合法或缺少字段（错误：\(error.localizedDescription)）。
+                请严格按照原指令修复并仅输出一个合法完整的 JSON 对象，不要包含任何 Markdown 代码块或多余文字。
+                原指令摘要：
+                \(request.instruction.prefix(2_000))
+                """,
+                input: "待修复内容：\n\(firstRaw.prefix(8_000))",
+                maxOutputTokens: request.maxOutputTokens,
+                grammar: request.grammar
+            )
+            let repairedRaw = try await generate(repair)
+            return try parse(repairedRaw)
+        }
+    }
+
+    /// Streams incremental text deltas across Official SSE, Custom OpenAI SSE, and On-device llama.cpp.
+    func generateStreaming(
+        _ request: CoachRequest,
+        onDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> String {
+        try Task.checkCancellation()
+        let trimmedInput = request.input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedInput.isEmpty, trimmedInput.count <= LocalModel.maxInputCharacters else {
+            throw CoachError.inputSize
+        }
+
+        let target = effectiveMode
+        do {
+            return try await runStream(request, via: target, onDelta: onDelta)
+        } catch {
+            if mode == .auto, target != .local, !Task.isCancelled, let localModel = model {
+                return try await localModel.generate(request) { delta in
+                    Task { @MainActor in onDelta(delta) }
+                }
+            }
+            throw error
+        }
+    }
+
+    private func runGenerate(_ request: CoachRequest, via target: AIProviderMode) async throws -> String {
+        switch target {
         case .local:
             guard let localModel = model else {
                 throw CoachError.notConfigured(setupHint)
             }
             return try await localModel.generate(request)
 
-        case .official:
+        case .official, .auto:
             guard let token = sessionToken, !token.isEmpty else {
                 throw CoachError.notConfigured("请先登录账号后再使用官方试用模型。")
             }
@@ -445,19 +650,9 @@ final class ModelSetup: ObservableObject {
                     maxOutputTokens: request.maxOutputTokens,
                     jsonMode: request.expectsJSON
                 )
-                officialStatus = OfficialAIStatusDTO(
-                    available: true,
-                    modelName: response.modelName,
-                    role: officialStatus?.role,
-                    unlimited: response.usage.unlimited ?? officialStatus?.unlimited,
-                    dailyLimit: response.usage.dailyLimit,
-                    usedToday: response.usage.usedToday,
-                    remainingToday: response.usage.remainingToday,
-                    isGuest: officialStatus?.isGuest ?? false
-                )
+                applyOfficialUsage(modelName: response.modelName, usage: response.usage)
                 return response.content
             } catch {
-                // Refresh quota snapshot in case it just hit limit
                 Task { await refreshOfficialStatus() }
                 throw CoachError.remote(error.localizedDescription)
             }
@@ -471,6 +666,72 @@ final class ModelSetup: ObservableObject {
                 model: customModel
             )
         }
+    }
+
+    private func runStream(
+        _ request: CoachRequest,
+        via target: AIProviderMode,
+        onDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> String {
+        switch target {
+        case .local:
+            guard let localModel = model else {
+                throw CoachError.notConfigured(setupHint)
+            }
+            return try await localModel.generate(request) { delta in
+                Task { @MainActor in onDelta(delta) }
+            }
+
+        case .official, .auto:
+            guard let token = sessionToken, !token.isEmpty else {
+                throw CoachError.notConfigured("请先登录账号后再使用官方试用模型。")
+            }
+            do {
+                let res = try await StudyPalAPIClient.shared.officialAIChatStream(
+                    token: token,
+                    instruction: request.instruction,
+                    input: request.input,
+                    maxOutputTokens: request.maxOutputTokens,
+                    jsonMode: request.expectsJSON,
+                    onDelta: onDelta
+                )
+                if let usage = res.usage {
+                    applyOfficialUsage(modelName: res.modelName ?? officialStatus?.modelName ?? "学伴官方模型", usage: usage)
+                }
+                return res.content
+            } catch {
+                // Graceful fallback to non-streaming /api/v1/ai/chat if proxy/server hasn't upgraded to /stream yet
+                if !Task.isCancelled {
+                    let full = try await runGenerate(request, via: .official)
+                    onDelta(full)
+                    return full
+                }
+                throw error
+            }
+
+        case .custom:
+            saveCustomConfig()
+            return try await CustomOpenAIClient.generateStream(
+                request,
+                baseURL: customBaseURL,
+                apiKey: customAPIKey,
+                model: customModel,
+                onDelta: onDelta
+            )
+        }
+    }
+
+    private func applyOfficialUsage(modelName: String, usage: OfficialAIUsageDTO) {
+        officialStatus = OfficialAIStatusDTO(
+            available: true,
+            modelName: modelName,
+            role: officialStatus?.role,
+            unlimited: usage.unlimited ?? officialStatus?.unlimited,
+            dailyLimit: usage.dailyLimit,
+            usedToday: usage.usedToday,
+            remainingToday: usage.remainingToday,
+            isGuest: officialStatus?.isGuest ?? false
+        )
     }
 
     // MARK: - Local Model Download & Install

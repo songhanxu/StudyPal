@@ -491,8 +491,7 @@ struct DocumentQuizGeneratorView: View {
         )
         Task {
             do {
-                let output = try await ai.generate(req)
-                let parsed = try GeneratedStudyMaterial.parse(output)
+                let parsed = try await ai.generateJSON(req, parse: GeneratedStudyMaterial.parse)
                 await MainActor.run {
                     study.saveGeneratedStudyMaterial(parsed, sourceTitle: title)
                     generated = parsed

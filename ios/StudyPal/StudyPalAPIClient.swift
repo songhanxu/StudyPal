@@ -264,6 +264,93 @@ final class StudyPalAPIClient {
         )
     }
 
+    func officialAIChatStream(
+        token: String,
+        instruction: String,
+        input: String,
+        maxOutputTokens: Int?,
+        jsonMode: Bool,
+        onDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> (content: String, modelName: String?, usage: OfficialAIUsageDTO?) {
+        guard let url = URL(string: "\(baseURL)/api/v1/ai/chat/stream") else {
+            throw StudyPalAPIError.invalidURL
+        }
+        var payload: [String: Any] = [
+            "instruction": instruction,
+            "input": input,
+            "jsonMode": jsonMode,
+            "stream": true,
+        ]
+        if let maxOutputTokens {
+            payload["maxOutputTokens"] = maxOutputTokens
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await aiSession.bytes(for: req)
+        } catch {
+            throw StudyPalAPIError.network(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw StudyPalAPIError.network("无效的服务器响应")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            var errBytes = Data()
+            for try await b in bytes { errBytes.append(b) }
+            if let errObj = try? JSONSerialization.jsonObject(with: errBytes) as? [String: Any],
+               let msg = errObj["error"] as? String {
+                throw StudyPalAPIError.server(msg)
+            }
+            if http.statusCode == 401 { throw StudyPalAPIError.unauthorized }
+            throw StudyPalAPIError.server("请求失败（HTTP \(http.statusCode)）")
+        }
+
+        var accumulated = ""
+        var modelName: String?
+        var usage: OfficialAIUsageDTO?
+
+        for try await rawLine in bytes.lines {
+            try Task.checkCancellation()
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.hasPrefix("data:") else { continue }
+            let dataStr = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !dataStr.isEmpty, dataStr != "[DONE]",
+                  let data = dataStr.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                continue
+            }
+            if let errMsg = obj["error"] as? String, !errMsg.isEmpty {
+                throw StudyPalAPIError.server(errMsg)
+            }
+            if let delta = obj["delta"] as? String, !delta.isEmpty {
+                accumulated += delta
+                await onDelta(delta)
+            }
+            if let name = obj["modelName"] as? String {
+                modelName = name
+            }
+            if let usageObj = obj["usage"],
+               let usageData = try? JSONSerialization.data(withJSONObject: usageObj),
+               let decodedUsage = try? decoder.decode(OfficialAIUsageDTO.self, from: usageData) {
+                usage = decodedUsage
+            }
+        }
+
+        let cleaned = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            throw StudyPalAPIError.server("官方模型未返回有效文本，请重试。")
+        }
+        return (cleaned, modelName, usage)
+    }
+
     // MARK: - Core HTTP
 
     private func request<T: Decodable>(

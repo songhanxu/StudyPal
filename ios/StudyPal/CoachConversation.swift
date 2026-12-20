@@ -7,6 +7,8 @@ import Combine
 final class CoachConversation: ObservableObject {
     @Published private(set) var messages: [CoachChatMessage] = []
     @Published private(set) var isSending = false
+    @Published private(set) var streamingText = ""
+    @Published var lastActionNotice: String?
     @Published var errorMessage: String?
     private let db: SQLiteDatabase
     private let ownerID: String
@@ -74,10 +76,57 @@ final class CoachConversation: ObservableObject {
         return true
     }
 
+    func sendStreaming(
+        _ text: String,
+        stream: @escaping @MainActor (@escaping @MainActor (String) -> Void) async throws -> String,
+        onActions: (@MainActor ([CoachAgentAction]) -> String?)? = nil
+    ) -> Bool {
+        guard !isSending else { return false }
+        do {
+            try append(.init(role: .user, text: text))
+        } catch {
+            errorMessage = "无法保存消息，请检查本机存储后重试。"
+            return false
+        }
+        errorMessage = nil
+        lastActionNotice = nil
+        streamingText = ""
+        isSending = true
+
+        pending = Task { [weak self] in
+            guard let self else { return }
+            var rawBuffer = ""
+            do {
+                try Task.checkCancellation()
+                let finalRaw = try await stream { [weak self] delta in
+                    guard let self else { return }
+                    rawBuffer += delta
+                    self.streamingText = CoachActionParser.visibleText(from: rawBuffer)
+                }
+                try Task.checkCancellation()
+                let parsed = CoachActionParser.parse(finalRaw)
+                let visible = parsed.text.isEmpty ? finalRaw.trimmingCharacters(in: .whitespacesAndNewlines) : parsed.text
+                self.streamingText = ""
+                try self.append(.init(role: .assistant, text: visible))
+                if !parsed.actions.isEmpty, let notice = onActions?(parsed.actions) {
+                    self.lastActionNotice = notice
+                }
+            } catch {
+                self.streamingText = ""
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
+            }
+            self.isSending = false
+            self.pending = nil
+        }
+        return true
+    }
+
     func cancel() {
         pending?.cancel()
         pending = nil
         isSending = false
+        streamingText = ""
     }
 
     static func eraseHistory(db: SQLiteDatabase, ownerID: String, packID: String) throws {

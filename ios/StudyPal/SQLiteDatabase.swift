@@ -152,9 +152,39 @@ final class SQLiteDatabase {
             );
             """)
 
+        try execute("""
+            CREATE TABLE IF NOT EXISTS document_chunks (
+                id TEXT PRIMARY KEY,
+                doc_id TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                pack_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            """)
+
+        try execute("""
+            CREATE TABLE IF NOT EXISTS learner_memory (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                pack_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            """)
+
         try execute("CREATE INDEX IF NOT EXISTS idx_packs_owner ON study_packs(owner_id);")
         try execute("CREATE INDEX IF NOT EXISTS idx_docs_owner_pack ON study_documents(owner_id, pack_id);")
         try execute("CREATE INDEX IF NOT EXISTS idx_coach_owner_pack ON coach_history(owner_id, pack_id);")
+        try execute("CREATE INDEX IF NOT EXISTS idx_chunks_owner_pack ON document_chunks(owner_id, pack_id);")
+        try execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON document_chunks(doc_id);")
+        try execute("CREATE INDEX IF NOT EXISTS idx_memory_owner_pack ON learner_memory(owner_id, pack_id);")
     }
 
     // MARK: - Low-level helpers

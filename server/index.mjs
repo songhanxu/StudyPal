@@ -254,6 +254,122 @@ async function callOfficialChatCompletions(config, { instruction, input, maxOutp
   return { content, totalTokens: Number.isSafeInteger(totalTokens) && totalTokens > 0 ? totalTokens : 0 };
 }
 
+async function streamOfficialChatCompletions(
+  config,
+  { instruction, input, maxOutputTokens, jsonMode },
+  fetchImpl,
+  onDelta
+) {
+  const url = chatCompletionsURL(config.baseURL);
+  const systemPrompt = [
+    '你是「学伴」学习教练，善于用清晰的中文讲解任意学科知识并引导练习。',
+    instruction,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const maxTokens = Math.min(Math.max(Number(maxOutputTokens) || 1500, 128), 4096);
+
+  const openStream = async (includeUsage) => {
+    const payload = {
+      model: config.model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: input },
+      ],
+      temperature: 0.45,
+      max_tokens: maxTokens,
+      stream: true,
+    };
+    if (includeUsage) {
+      payload.stream_options = { include_usage: true };
+    }
+    if (jsonMode) {
+      payload.response_format = { type: 'json_object' };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+    try {
+      const response = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.apiKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      return { response, controller, timer };
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+  };
+
+  let opened = await openStream(true);
+  if (!opened.response.ok && opened.response.status === 400) {
+    clearTimeout(opened.timer);
+    opened = await openStream(false);
+  }
+
+  const { response, timer } = opened;
+  try {
+    if (!response.ok || !response.body) {
+      const errText = await response.text().catch(() => '');
+      let parsed = null;
+      try {
+        parsed = JSON.parse(errText);
+      } catch {
+        parsed = null;
+      }
+      const upstreamMsg = parsed?.error?.message || `上游模型返回 HTTP ${response.status}`;
+      throw Object.assign(new Error(`官方模型调用失败：${upstreamMsg}`), { statusCode: 502 });
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let totalTokens = 0;
+    let emittedAny = false;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith('data:')) continue;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr || dataStr === '[DONE]') continue;
+        let evt = null;
+        try {
+          evt = JSON.parse(dataStr);
+        } catch {
+          continue;
+        }
+        const delta = evt?.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta.length > 0) {
+          emittedAny = true;
+          onDelta(delta);
+        }
+        const usageTokens = Number(evt?.usage?.total_tokens || 0);
+        if (Number.isSafeInteger(usageTokens) && usageTokens > 0) {
+          totalTokens = usageTokens;
+        }
+      }
+    }
+
+    if (!emittedAny) {
+      throw Object.assign(new Error('官方模型未返回有效文本，请重试'), { statusCode: 502 });
+    }
+    return { totalTokens };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fetchImpl = fetch } = {}) {
   ensureAdminAccount(db, admin);
   const aiConfig = resolveOfficialAIConfig(officialAI);
@@ -478,7 +594,7 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
         return;
       }
 
-      if (req.method === 'POST' && pathname === '/api/v1/ai/chat') {
+      if (req.method === 'POST' && (pathname === '/api/v1/ai/chat' || pathname === '/api/v1/ai/chat/stream')) {
         if (!aiConfig.available) {
           sendJSON(
             res,
@@ -530,6 +646,8 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
           return;
         }
 
+        const wantsStream = pathname === '/api/v1/ai/chat/stream' || Boolean(body.stream);
+
         // Synchronously reserve concurrency + request count before calling upstream
         // (aligned with Wayfinder: prevents concurrent bursts & upstream retry abuse;
         // admins do not consume global '*' public quota).
@@ -545,6 +663,72 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
         upsertCount.run(today, userId, now);
         if (!isAdmin) {
           upsertCount.run(today, '*', now);
+        }
+
+        if (wantsStream) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-store',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+            ...corsHeaders,
+          });
+          const writeEvent = (obj) => {
+            if (!res.writableEnded) {
+              res.write(`data: ${JSON.stringify(obj)}\n\n`);
+            }
+          };
+
+          let totalTokens = 0;
+          try {
+            const result = await streamOfficialChatCompletions(
+              aiConfig,
+              {
+                instruction,
+                input,
+                maxOutputTokens: body.maxOutputTokens,
+                jsonMode: Boolean(body.jsonMode),
+              },
+              fetchImpl,
+              (delta) => writeEvent({ delta })
+            );
+            totalTokens = result.totalTokens;
+          } catch (err) {
+            const msg =
+              err?.name === 'AbortError'
+                ? '官方模型响应超时，请稍后重试。'
+                : err?.message || '官方模型调用失败，请稍后重试。';
+            writeEvent({ error: msg });
+            res.end();
+            return;
+          } finally {
+            activeAIUsers.delete(userId);
+          }
+
+          if (totalTokens > 0) {
+            const addTokens = db.prepare(
+              'UPDATE ai_usage SET token_count = token_count + ?, updated_at = ? WHERE usage_date = ? AND scope = ?'
+            );
+            const ts = Date.now();
+            addTokens.run(totalTokens, ts, today, userId);
+            if (!isAdmin) {
+              addTokens.run(totalTokens, ts, today, '*');
+            }
+          }
+
+          const statusAfter = computeAIStatus(db, aiConfig, auth.user, today);
+          writeEvent({
+            done: true,
+            modelName: aiConfig.displayName,
+            usage: {
+              dailyLimit: statusAfter.dailyLimit,
+              usedToday: statusAfter.usedToday,
+              remainingToday: statusAfter.remainingToday,
+              unlimited: statusAfter.unlimited,
+            },
+          });
+          res.end();
+          return;
         }
 
         let aiResult;

@@ -252,7 +252,9 @@ struct CoachRequest: Identifiable {
         subject: String,
         mode: StudyMode,
         history: [CoachChatMessage],
-        userMessage: String
+        userMessage: String,
+        contextSummary: String = "",
+        enableTools: Bool = true
     ) -> Self {
         let persona: String = {
             switch mode {
@@ -267,21 +269,158 @@ struct CoachRequest: Identifiable {
             }
         }()
 
+        let toolProtocol = enableTools ? """
+
+        【可用工具（仅在用户明确需要时调用）】
+        你可以正常用自然语言回复用户；如果用户明确要求出练习题、新增一节课程，或者你在对话中发现了明确且持久的学习者薄弱点/偏好，可以在回复**最末尾**单独附加一行隐藏指令（用户看不到该行，客户端会自动执行）：
+        - 生成专项练习题：<!--ACTION:{"tool":"create_quiz","focusTopic":"具体练习主题","count":3}-->
+        - 为当前空间加一节新课：<!--ACTION:{"tool":"add_lesson","topic":"新课主题","minutes":15}-->
+        - 记录学习者长期记忆：<!--ACTION:{"tool":"save_memory","kind":"weakness|preference|mastered|goal","content":"简短具体的记忆内容"}-->
+        注意：普通问答不要滥用工具；每次回复最多附加 1~2 条 ACTION，且必须放在正文最末尾。
+        """ : ""
+
         let recentHistory = history.suffix(8).map { msg in
             "\(msg.role == .user ? "学习者" : "教练")：\(msg.text.prefix(800))"
         }.joined(separator: "\n\n")
 
-        let composedInput = recentHistory.isEmpty
-            ? "学习者说：\(userMessage)"
-            : "近期对话记录：\n\(recentHistory)\n\n学习者最新发言：\(userMessage)"
+        var parts: [String] = []
+        if !contextSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("【当前学习空间上下文与资料参考】\n\(contextSummary)")
+        }
+        if !recentHistory.isEmpty {
+            parts.append("【近期对话记录】\n\(recentHistory)")
+        }
+        parts.append("【学习者最新发言】\n\(userMessage)")
 
         return Self(
             title: mode.chatTitle,
-            instruction: persona,
-            input: composedInput,
+            instruction: persona + toolProtocol,
+            input: parts.joined(separator: "\n\n"),
             maxOutputTokens: 1_200,
             grammar: nil
         )
+    }
+
+    static func generateCourseOutline(
+        subject: String,
+        goal: String,
+        mode: StudyMode,
+        lessonCount: Int,
+        minutesPerLesson: Int,
+        difficulty: CourseDifficulty,
+        extraNote: String = ""
+    ) -> Self {
+        let count = min(max(lessonCount, 1), 7)
+        let cleanGoal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanExtra = extraNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        var userInput = """
+        学习主题：\(subject)
+        学习场景：\(mode.displayName)
+        课程节数：\(count) 课
+        单课时长：约 \(minutesPerLesson) 分钟
+        学习者基础：\(difficulty.rawValue)
+        """
+        if !cleanGoal.isEmpty { userInput += "\n学习目标：\(cleanGoal)" }
+        if !cleanExtra.isEmpty { userInput += "\n补充偏好：\(cleanExtra)" }
+
+        return Self(
+            title: "规划课程大纲",
+            instruction: """
+            你是「学伴」课程规划师。请快速规划一份由浅入深的中文课程大纲，恰好包含 \(count) 课。
+            仅返回严格合法的 JSON 对象（禁止 Markdown 或额外文字）：
+            {
+              "trackTitle": "阶段课程总标题（15字以内）",
+              "lessons": [
+                {
+                  "title": "第 1 课：具体课名",
+                  "summary": "本课核心收获（35字以内）"
+                }
+              ]
+            }
+            """,
+            input: userInput,
+            maxOutputTokens: 900,
+            grammar: CoachGrammar.courseOutline
+        )
+    }
+
+    static func generateSingleLesson(
+        subject: String,
+        trackTitle: String,
+        lessonTitle: String,
+        lessonSummary: String,
+        lessonIndex: Int,
+        totalLessons: Int,
+        mode: StudyMode,
+        minutesPerLesson: Int,
+        difficulty: CourseDifficulty
+    ) -> Self {
+        let modeGuidance: String = {
+            switch mode {
+            case .language:
+                return "这是语言与表达课：explanation 讲清高频句型、语境差异和表达注意点，example 给真实情景对话或地道例句（附中文解释），takeaway 写可脱口而出的核心表达，练习题设计情景造句或翻译表达题。"
+            case .exam:
+                return "这是考试备考课：explanation 聚焦核心考点与易错陷阱，example 给典型例题与解题步骤，takeaway 总结得分口诀，练习题贴近真题。"
+            case .interview:
+                return "这是求职面试课：explanation 讲清底层原理与工程权衡，example 给生产实践案例，takeaway 总结面试表达框架，练习题模拟面试追问。"
+            case .general:
+                return "这是通用体系化学习课：由浅入深，explanation 清晰易懂，example 贴近实际场景，takeaway 提炼核心记忆点，练习题检验真实理解。"
+            }
+        }()
+
+        return Self(
+            title: "编写第 \(lessonIndex) 课",
+            instruction: """
+            你是「学伴」专业课程讲师。请为「\(trackTitle)」编写第 \(lessonIndex)/\(totalLessons) 课的完整教学内容与配套自测题。
+            \(modeGuidance)
+            仅返回严格合法的 JSON 对象（禁止 Markdown 围栏或多余文字）：
+            {
+              "title": "\(lessonTitle)",
+              "summary": "本课核心收获（40字以内）",
+              "sections": [
+                {
+                  "title": "小节标题",
+                  "explanation": "清晰详实的讲解内容（120-220字）",
+                  "example": "贴合本学科的典型情景/例句/案例（70-140字）",
+                  "takeaway": "一句话核心记忆点或表达要点"
+                }
+              ],
+              "exercise": "结合本课时长（约 \(minutesPerLesson) 分钟）的课后小练习任务",
+              "criteria": "可自检的掌握标准",
+              "questions": [
+                {
+                  "title": "练习短标题",
+                  "prompt": "具体练习题或情景任务",
+                  "focus": "考察点",
+                  "answer": "简明参考答案或示范表达",
+                  "followUp": "一道延伸追问"
+                }
+              ]
+            }
+            要求：sections 恰好 2 至 3 节，questions 恰好 2 道题，内容扎实具体。
+            """,
+            input: "主题：\(subject)\n课程总标题：\(trackTitle)\n本课标题：\(lessonTitle)\n本课目标：\(lessonSummary)\n难度：\(difficulty.rawValue)\n时长：约 \(minutesPerLesson) 分钟",
+            maxOutputTokens: 2_048,
+            grammar: CoachGrammar.singleLesson
+        )
+    }
+}
+
+struct GeneratedCourseOutline: Decodable {
+    struct LessonBrief: Decodable {
+        let title: String
+        let summary: String
+    }
+
+    let trackTitle: String
+    let lessons: [LessonBrief]
+
+    static func parse(_ output: String) throws -> Self {
+        guard let decoded = try? JSONDecoder().decode(Self.self, from: coachJSONData(output)),
+              !decoded.lessons.isEmpty else {
+            throw CoachError.courseFormat
+        }
+        return decoded
     }
 }
 
@@ -317,6 +456,14 @@ struct GeneratedCoursePlan: Decodable {
                 sections.allSatisfy { present($0.explanation) } &&
                 questions?.allSatisfy { present($0.prompt) && present($0.answer) } == true &&
                 questions?.isEmpty == false
+        }
+
+        static func parseSingle(_ output: String) throws -> Self {
+            guard let decoded = try? JSONDecoder().decode(Self.self, from: coachJSONData(output)),
+                  decoded.isUsable else {
+                throw CoachError.courseFormat
+            }
+            return decoded
         }
     }
 
@@ -488,6 +635,17 @@ enum CoachGrammar {
     static let coursePlan = #"""
     root ::= "{" ws "\"trackTitle\":" ws str ws "," ws "\"lessons\":" ws "[" ws lesson ws "]" ws "}"
     lesson ::= "{" ws "\"title\":" ws str ws "," ws "\"summary\":" ws str ws "," ws "\"sections\":" ws "[" ws sec ws "," ws sec ws "]" ws "," ws "\"exercise\":" ws str ws "," ws "\"criteria\":" ws str ws "," ws "\"questions\":" ws "[" ws qitem ws "," ws qitem ws "]" ws "}"
+    sec ::= "{" ws "\"title\":" ws str ws "," ws "\"explanation\":" ws str ws "," ws "\"example\":" ws str ws "," ws "\"takeaway\":" ws str ws "}"
+    qitem ::= "{" ws "\"title\":" ws str ws "," ws "\"prompt\":" ws str ws "," ws "\"focus\":" ws str ws "," ws "\"answer\":" ws str ws "," ws "\"followUp\":" ws str ws "}"
+    """# + "\n" + strings
+
+    static let courseOutline = #"""
+    root ::= "{" ws "\"trackTitle\":" ws str ws "," ws "\"lessons\":" ws "[" ws brief (ws "," ws brief){0,6} ws "]" ws "}"
+    brief ::= "{" ws "\"title\":" ws str ws "," ws "\"summary\":" ws str ws "}"
+    """# + "\n" + strings
+
+    static let singleLesson = #"""
+    root ::= "{" ws "\"title\":" ws str ws "," ws "\"summary\":" ws str ws "," ws "\"sections\":" ws "[" ws sec (ws "," ws sec){1,2} ws "]" ws "," ws "\"exercise\":" ws str ws "," ws "\"criteria\":" ws str ws "," ws "\"questions\":" ws "[" ws qitem (ws "," ws qitem){1,2} ws "]" ws "}"
     sec ::= "{" ws "\"title\":" ws str ws "," ws "\"explanation\":" ws str ws "," ws "\"example\":" ws str ws "," ws "\"takeaway\":" ws str ws "}"
     qitem ::= "{" ws "\"title\":" ws str ws "," ws "\"prompt\":" ws str ws "," ws "\"focus\":" ws str ws "," ws "\"answer\":" ws str ws "," ws "\"followUp\":" ws str ws "}"
     """# + "\n" + strings

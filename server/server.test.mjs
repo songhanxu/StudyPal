@@ -354,3 +354,66 @@ test('server admin role & global token/request budget (aligned with Wayfinder)',
     await srv.close();
   }
 });
+
+test('server official AI SSE streaming: forwards deltas, records usage, releases concurrency', async () => {
+  const mockStreamFetch = async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"你好，"}}]}\n\n'));
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"学伴！"}}]}\n\n'));
+        controller.enqueue(encoder.encode('data: {"choices":[],"usage":{"total_tokens":42}}\n\n'));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  };
+
+  const srv = await startTestServer({
+    officialAI: {
+      baseURL: 'https://api.example.com/v1',
+      apiKey: 'sk-test-secret',
+      model: 'deepseek-chat',
+      displayName: '流式官方模型',
+      dailyLimitUser: 5,
+    },
+    fetchImpl: mockStreamFetch,
+  });
+
+  try {
+    const reg = await req(srv.baseURL, '/api/v1/auth/register', {
+      method: 'POST',
+      body: { username: 'streamuser', password: 'password123', agreedPolicy: true },
+    });
+    const token = reg.json.token;
+
+    const res = await fetch(`${srv.baseURL}/api/v1/ai/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ instruction: '打招呼', input: '你好' }),
+    });
+    assert.equal(res.status, 200);
+    const bodyText = await res.text();
+    const events = bodyText
+      .split('\n\n')
+      .map((block) => block.trim())
+      .filter((b) => b.startsWith('data:'))
+      .map((b) => JSON.parse(b.slice(5).trim()));
+
+    const text = events.filter((e) => e.delta).map((e) => e.delta).join('');
+    assert.equal(text, '你好，学伴！');
+    const doneEvt = events.find((e) => e.done);
+    assert.ok(doneEvt);
+    assert.equal(doneEvt.usage.usedToday, 1);
+    assert.equal(doneEvt.usage.remainingToday, 4);
+  } finally {
+    await srv.close();
+  }
+});
