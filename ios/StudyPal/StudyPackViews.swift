@@ -25,7 +25,7 @@ struct PackSwitcherToolbarMenu: View {
             Button {
                 showCreatePack = true
             } label: {
-                Label("新建学习空间", systemImage: "plus")
+                Label(L("新建学习空间", "New Study Space"), systemImage: "plus")
             }
         } label: {
             HStack(spacing: 4) {
@@ -101,7 +101,7 @@ struct CreateStudyPackSheet: View {
 
                         Picker("当前基础", selection: $difficulty) {
                             ForEach(CourseDifficulty.allCases) { level in
-                                Text(level.rawValue).tag(level)
+                                Text(level.displayName).tag(level)
                             }
                         }
                     }
@@ -145,11 +145,11 @@ struct CreateStudyPackSheet: View {
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            .navigationTitle("新建学习空间")
+            .navigationTitle(L("新建学习空间", "New Study Space"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L("取消", "Cancel")) { dismiss() }
                 }
             }
         }
@@ -222,7 +222,7 @@ struct CourseGeneratorSheet: View {
 
                     Picker("当前基础", selection: $difficulty) {
                         ForEach(CourseDifficulty.allCases) { level in
-                            Text(level.rawValue).tag(level)
+                            Text(level.displayName).tag(level)
                         }
                     }
 
@@ -254,11 +254,11 @@ struct CourseGeneratorSheet: View {
                     .disabled(isAlreadyRunning)
                 }
             }
-            .navigationTitle("AI 自动生成课程")
+            .navigationTitle(L("AI 自动生成课程", "Generate Course with AI"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button(L("关闭", "Close")) { dismiss() }
                 }
             }
         }
@@ -297,7 +297,7 @@ struct TopicQuizGeneratorSheet: View {
                     .pickerStyle(.segmented)
                     Picker("难度", selection: $difficulty) {
                         ForEach(CourseDifficulty.allCases) { level in
-                            Text(level.rawValue).tag(level)
+                            Text(level.displayName).tag(level)
                         }
                     }
                 }
@@ -322,11 +322,11 @@ struct TopicQuizGeneratorSheet: View {
                     Text("点击后将立刻返回练习页并在后台生成，完成后会自动出现在练习列表中。\(ai.privacyNotice)")
                 }
             }
-            .navigationTitle("AI 生成专项练习")
+            .navigationTitle(L("AI 生成专项练习", "Generate Topic Quiz"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button(L("关闭", "Close")) { dismiss() }
                 }
             }
         }

@@ -7,14 +7,15 @@ import UIKit
 
 private final class StudySpeechSession: @unchecked Sendable {
     private let queue = DispatchQueue(label: "studypal.speech", qos: .userInteractive)
-    private let recognizer: SFSpeechRecognizer?
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var observer: NSObjectProtocol?
 
-    init(localeIdentifier: String = "zh-CN") {
-        self.recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier))
+    private func makeRecognizer() -> SFSpeechRecognizer? {
+        let id = AppLanguageManager.currentResolved.speechLocaleIdentifier
+        return SFSpeechRecognizer(locale: Locale(identifier: id))
+            ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
             ?? SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
     }
 
@@ -35,8 +36,8 @@ private final class StudySpeechSession: @unchecked Sendable {
             stopEngine()
             task?.cancel()
             task = nil
-            guard let recognizer, recognizer.isAvailable else {
-                onFail("语音识别暂时不可用，可以轻点输入框打字")
+            guard let recognizer = makeRecognizer(), recognizer.isAvailable else {
+                onFail(L("语音识别暂时不可用，可以轻点输入框打字", "Speech recognition is temporarily unavailable. Tap to type instead."))
                 return
             }
             do {
@@ -140,8 +141,8 @@ final class SpeechRecognizer: ObservableObject {
     private var generation = 0
     private var warmed = false
 
-    init(localeIdentifier: String = "zh-CN") {
-        self.session = StudySpeechSession(localeIdentifier: localeIdentifier)
+    init() {
+        self.session = StudySpeechSession()
     }
 
     static var authorized: Bool {
@@ -387,7 +388,7 @@ private struct VoiceBar: View {
             MeterWave(meter: speech.meter).padding(.horizontal, 28).opacity(recording ? 1 : 0)
             HStack(spacing: 8) {
                 Image(systemName: "mic.fill").foregroundStyle(Color.wechatInk)
-                Text("按住 说话").font(.body.weight(.medium))
+                Text(L("按住 说话", "Hold to Talk")).font(.body.weight(.medium))
             }
             .opacity(recording ? 0 : 1)
             HStack {
@@ -551,7 +552,7 @@ private struct ReleaseHint: View {
                 } animation: { _ in .easeInOut(duration: 0.55) }
                 .transition(.scale.combined(with: .opacity))
             }
-            Text(cancelling ? "松开手指，取消发送" : "松开发送，上滑取消")
+            Text(cancelling ? L("松开手指，取消发送", "Release to cancel") : L("松开发送，上滑取消", "Release to send, slide up to cancel"))
                 .font(.footnote.weight(.semibold))
                 .contentTransition(.opacity)
         }

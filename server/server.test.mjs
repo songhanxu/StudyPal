@@ -417,3 +417,24 @@ test('server official AI SSE streaming: forwards deltas, records usage, releases
     await srv.close();
   }
 });
+
+test('server i18n: Accept-Language en returns localized English error messages', async () => {
+  const srv = await startTestServer({
+    officialAI: { baseURL: '', apiKey: '', model: '' },
+  });
+  try {
+    const res = await fetch(`${srv.baseURL}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      body: JSON.stringify({ username: 'nobody', password: 'wrong' }),
+    });
+    assert.equal(res.status, 401);
+    const json = await res.json();
+    assert.equal(json.error, 'Incorrect username or password.');
+  } finally {
+    await srv.close();
+  }
+});

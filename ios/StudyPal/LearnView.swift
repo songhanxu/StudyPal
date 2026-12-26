@@ -41,7 +41,7 @@ private struct CourseGroup<Content: View>: View {
                             .foregroundStyle(Color.wechatInk)
                         VStack(alignment: .leading, spacing: 4) {
                             CoachMarkdown.inline(track.title).font(.headline).multilineTextAlignment(.leading)
-                            Text("已完成 \(done) / \(track.chapters.count) 课")
+                            Text(L("已完成 \(done) / \(track.chapters.count) 课", "\(done) / \(track.chapters.count) completed"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
@@ -50,9 +50,9 @@ private struct CourseGroup<Content: View>: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityValue(expanded ? "已展开" : "已折叠")
+                .accessibilityValue(expanded ? L("已展开", "Expanded") : L("已折叠", "Collapsed"))
                 Menu {
-                    Button("删除整套课程", systemImage: "trash", role: .destructive) {
+                    Button(L("删除整套课程", "Delete Course Set"), systemImage: "trash", role: .destructive) {
                         confirmDeletion = true
                     }
                 } label: {
@@ -60,16 +60,16 @@ private struct CourseGroup<Content: View>: View {
                         .font(.title3).foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
                 }
-                .accessibilityLabel("\(track.title)的更多操作")
+                .accessibilityLabel(L("\(track.title)的更多操作", "More actions for \(track.title)"))
             }
             .padding(.leading, 12)
             .padding(.vertical, 6)
             .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
             if expanded { content() }
         }
-        .alert("删除「\(track.title)」？", isPresented: $confirmDeletion) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
+        .alert(L("删除「\(track.title)」？", "Delete \"\(track.title)\"?"), isPresented: $confirmDeletion) {
+            Button(L("取消", "Cancel"), role: .cancel) {}
+            Button(L("删除", "Delete"), role: .destructive) {
                 do {
                     try study.deleteCourse(track.id, packID: packID, ownerID: ownerID)
                 } catch {
@@ -77,12 +77,12 @@ private struct CourseGroup<Content: View>: View {
                 }
             }
         } message: {
-            Text("将删除这套课程的 \(track.chapters.count) 节课、配套练习、相关进度和积分。其他课程及原始资料会保留。此操作无法撤销。")
+            Text(L("将删除这套课程的 \(track.chapters.count) 节课、配套练习、相关进度和积分。其他课程及原始资料会保留。此操作无法撤销。", "This deletes \(track.chapters.count) lessons, quizzes, and related progress. Other courses and documents stay intact. This cannot be undone."))
         }
-        .alert("未能删除课程", isPresented: $deletionFailed) {
-            Button("好", role: .cancel) {}
+        .alert(L("未能删除课程", "Could Not Delete Course"), isPresented: $deletionFailed) {
+            Button(L("好", "OK"), role: .cancel) {}
         } message: {
-            Text("请检查当前学习空间和设备存储后重试。")
+            Text(L("请检查当前学习空间和设备存储后重试。", "Please check your storage and try again."))
         }
     }
 }
@@ -117,10 +117,10 @@ struct LearnView: View {
                     } else {
                         VStack(spacing: 12) {
                             HStack {
-                                Text("我的课程").font(.headline)
+                                Text(L("我的课程", "My Courses")).font(.headline)
                                 Spacer()
                                 Button { showCourseGenerator = true } label: {
-                                    Label("AI 加课", systemImage: "sparkles")
+                                    Label(L("AI 加课", "Add Lessons"), systemImage: "sparkles")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(Color.wechatInk)
                                 }
@@ -139,7 +139,7 @@ struct LearnView: View {
                 .padding()
             }
             .background(Color.studyBackground)
-            .navigationTitle("学习")
+            .navigationTitle(L("学习", "Learn"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     PackSwitcherToolbarMenu(showCreatePack: $showCreatePack)
@@ -171,7 +171,10 @@ struct LearnView: View {
         HStack(spacing: 10) {
             Image(systemName: "sparkles")
                 .foregroundStyle(Color.wechatInk)
-            Text("当前为内置「Agent 求职与面试」试用学习包。点击右上角可新建任意学科空间并由 AI 自动定制课程。")
+            Text(L(
+                "当前为内置「Agent 求职与面试」试用学习包。点击右上角可新建任意学科空间并由 AI 自动定制课程。",
+                "You are viewing the built-in Chinese Agent Interview sample pack. Tap top-right to create your own study space in English and auto-generate lessons."
+            ))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -254,11 +257,11 @@ struct LearnView: View {
     private var emptyCourseCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             IconTile(symbol: "sparkles")
-            Text("开始定制「\(study.activePack.title)」课程").font(.headline)
-            Text("选择想学的课时数、单课时长与当前水平，AI 自动为你规划完整课程和配套练习。")
+            Text(L("开始定制「\(study.activePack.title)」课程", "Generate Lessons for \"\(study.activePack.title)\"")).font(.headline)
+            Text(L("选择想学的课时数、单课时长与当前水平，AI 自动为你规划完整课程和配套练习。", "Choose lesson count, duration, and level — AI builds a tailored course and practice quizzes for you."))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Button("AI 按课时自动生成课程") {
+            Button(L("AI 按课时自动生成课程", "Generate Course with AI")) {
                 showCourseGenerator = true
             }
             .buttonStyle(ActionButton())
@@ -269,14 +272,14 @@ struct LearnView: View {
     private var documentsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("个人资料库（可选补充）")
+                Text(L("个人资料库（可选补充）", "My Documents (Optional)"))
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button {
                     showDocGenerator = true
                 } label: {
-                    Label("导入资料", systemImage: "plus")
+                    Label(L("导入资料", "Import"), systemImage: "plus")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Color.wechatInk)
                 }
@@ -285,8 +288,8 @@ struct LearnView: View {
                 HStack(spacing: 12) {
                     IconTile(symbol: "doc.badge.plus")
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("有自己的笔记、教材或文档？").font(.subheadline.weight(.medium))
-                        Text("支持导入 PDF / DOCX / TXT，让 AI 提炼要点与自测题")
+                        Text(L("有自己的笔记、教材或文档？", "Have your own notes or textbooks?")).font(.subheadline.weight(.medium))
+                        Text(L("支持导入 PDF / DOCX / TXT，让 AI 提炼要点与自测题", "Import PDF / DOCX / TXT for AI summaries, RAG search & quizzes"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -362,17 +365,20 @@ struct LearnView: View {
                         .foregroundStyle(Color.wechatInk)
                 }
                 Spacer()
-                Label("\(study.progress.streak) 天", systemImage: "flame.fill")
+                Label(L("\(study.progress.streak) 天", "\(study.progress.streak) d"), systemImage: "flame.fill")
                     .foregroundStyle(Color.wechatInk)
                     .font(.subheadline.weight(.semibold))
             }
-            Text("\(study.activePack.mode.displayName) · 已完成 \(completed) / \(chapters.count) 章 · 今日待复习 \(study.dueReviewQuestions.count) 题")
+            Text(L(
+                "\(study.activePack.mode.displayName) · 已完成 \(completed) / \(chapters.count) 章 · 今日待复习 \(study.dueReviewQuestions.count) 题",
+                "\(study.activePack.mode.displayName) · \(completed)/\(chapters.count) lessons · \(study.dueReviewQuestions.count) due today"
+            ))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             ProgressView(value: Double(completed), total: Double(max(1, chapters.count)))
             if let next {
                 let saved = study.progress.lessonSteps[next.progressID]
-                Button(saved == nil ? "开始下一章" : "继续阅读") {
+                Button(saved == nil ? L("开始下一章", "Start Next Lesson") : L("继续阅读", "Continue Reading")) {
                     path.append(.contents(next.id))
                     if let saved, (0...next.practiceIndex).contains(saved) {
                         path.append(.article(next.id, saved))

@@ -13,19 +13,19 @@ enum AIProviderMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .auto: return "智能路由"
-        case .official: return "官方试用"
-        case .custom: return "自定义模型"
-        case .local: return "端侧模型"
+        case .auto: return L("智能路由", "Auto")
+        case .official: return L("官方试用", "Official")
+        case .custom: return L("自定义模型", "Custom")
+        case .local: return L("端侧模型", "On-Device")
         }
     }
 
     var shortLabel: String {
         switch self {
-        case .auto: return "智能"
-        case .official: return "官方"
-        case .custom: return "自定义"
-        case .local: return "端侧"
+        case .auto: return L("智能", "Auto")
+        case .official: return L("官方", "Official")
+        case .custom: return L("自定义", "Custom")
+        case .local: return L("端侧", "Local")
         }
     }
 
@@ -394,96 +394,96 @@ final class ModelSetup: ObservableObject {
         switch mode {
         case .auto:
             switch resolvedAutoMode {
-            case .custom: return "智能 · \(customModel.trimmingCharacters(in: .whitespacesAndNewlines))"
-            case .official: return "智能 · \(officialStatus?.modelName ?? "官方模型")"
-            case .local: return "智能 · 端侧离线"
-            case .auto: return "智能路由"
+            case .custom: return "\(L("智能", "Auto")) · \(customModel.trimmingCharacters(in: .whitespacesAndNewlines))"
+            case .official: return "\(L("智能", "Auto")) · \(officialStatus?.modelName ?? L("官方模型", "Official Model"))"
+            case .local: return L("智能 · 端侧离线", "Auto · On-Device")
+            case .auto: return L("智能路由", "Auto Routing")
             }
         case .official:
-            return officialStatus?.modelName ?? "学伴官方模型（试用）"
+            return officialStatus?.modelName ?? L("学伴官方模型（试用）", "StudyPal Official (Trial)")
         case .custom:
             let name = customModel.trimmingCharacters(in: .whitespacesAndNewlines)
-            return name.isEmpty ? "自定义模型（未配置）" : "自定义 · \(name)"
+            return name.isEmpty ? L("自定义模型（未配置）", "Custom Model (Not Set)") : "\(L("自定义", "Custom")) · \(name)"
         case .local:
-            return model != nil ? "端侧 · Qwen2.5-1.5B" : "端侧模型（未安装）"
+            return model != nil ? L("端侧 · Qwen2.5-1.5B", "On-Device · Qwen2.5-1.5B") : L("端侧模型（未安装）", "On-Device (Not Installed)")
         }
     }
 
     var activeEngineSubtitle: String {
         switch mode {
         case .auto:
-            let fallback = model != nil ? " · 断网自动切端侧" : ""
+            let fallback = model != nil ? L(" · 断网自动切端侧", " · Offline fallback ready") : ""
             switch resolvedAutoMode {
-            case .custom: return "优先自定义接口\(fallback)"
+            case .custom: return L("优先自定义接口", "Custom endpoint primary") + fallback
             case .official:
                 if let status = officialStatus {
-                    if status.isUnlimited { return "管理员不限次\(fallback)" }
-                    return "官方剩余 \(status.remainingToday ?? 0)/\(status.dailyLimit) 次\(fallback)"
+                    if status.isUnlimited { return L("管理员不限次", "Admin unlimited") + fallback }
+                    return L("官方剩余 \(status.remainingToday ?? 0)/\(status.dailyLimit) 次", "Official \(status.remainingToday ?? 0)/\(status.dailyLimit) left today") + fallback
                 }
-                return "优先官方模型\(fallback)"
-            case .local: return "当前已自动切至端侧离线运行"
-            case .auto: return "端云协同自动调度"
+                return L("优先官方模型", "Official model primary") + fallback
+            case .local: return L("当前已自动切至端侧离线运行", "Running offline on-device")
+            case .auto: return L("端云协同自动调度", "Hybrid cloud & on-device routing")
             }
         case .official:
             if let status = officialStatus {
                 if !status.available {
-                    return "服务端暂未开启，可切换自定义或端侧模型"
+                    return L("服务端暂未开启，可切换自定义或端侧模型", "Not enabled on server; switch to Custom or On-Device")
                 }
                 if status.isUnlimited {
-                    return "管理员不限次 · 今日已用 \(status.usedToday) 次"
+                    return L("管理员不限次 · 今日已用 \(status.usedToday) 次", "Admin unlimited · \(status.usedToday) used today")
                 }
-                return "今日剩余 \(status.remainingToday ?? 0) / \(status.dailyLimit) 次"
+                return L("今日剩余 \(status.remainingToday ?? 0) / \(status.dailyLimit) 次", "\(status.remainingToday ?? 0) / \(status.dailyLimit) left today")
             }
-            return "免费试用 · 每日自动重置额度"
+            return L("免费试用 · 每日自动重置额度", "Free trial · Resets daily")
         case .custom:
-            return isReady ? "OpenAI 兼容接口 · 直连请求" : "点击配置 Base URL、API Key 与模型名"
+            return isReady ? L("OpenAI 兼容接口 · 直连请求", "OpenAI-compatible · Direct connection") : L("点击配置 Base URL、API Key 与模型名", "Tap to configure Base URL, API Key & Model")
         case .local:
-            return model != nil ? "已安装 · 完全离线运行" : "需下载约 1.12 GB 模型文件"
+            return model != nil ? L("已安装 · 完全离线运行", "Installed · Runs 100% offline") : L("需下载约 1.12 GB 模型文件", "Requires ~1.12 GB download")
         }
     }
 
     var setupHint: String {
         switch mode {
         case .auto:
-            return "当前没有可用的云端或端侧模型，请登录账号、配置自定义模型或安装端侧模型。"
+            return L("当前没有可用的云端或端侧模型，请登录账号、配置自定义模型或安装端侧模型。", "No cloud or on-device model is ready. Sign in, configure a custom model, or install the on-device model.")
         case .official:
             if sessionToken == nil {
-                return "请先登录账号后再使用官方试用模型。"
+                return L("请先登录账号后再使用官方试用模型。", "Please sign in to use the official trial model.")
             }
             if let status = officialStatus {
                 if !status.available {
-                    return "官方试用模型暂未开启，请切换到自定义模型或端侧模型。"
+                    return L("官方试用模型暂未开启，请切换到自定义模型或端侧模型。", "Official trial model is not enabled. Switch to Custom or On-Device model.")
                 }
                 if !status.isUnlimited && (status.remainingToday ?? 0) <= 0 {
                     return status.isGuest
-                        ? "访客今日免费试用额度已用完，升级正式账号可享每日 30 次，或切换端侧/自定义模型。"
-                        : "今日官方模型额度已用完，明日零点重置，也可切换端侧或自定义模型。"
+                        ? L("访客今日免费试用额度已用完，升级正式账号可享每日 30 次，或切换端侧/自定义模型。", "Daily guest quota reached. Upgrade to a registered account for 30/day, or switch to On-Device/Custom.")
+                        : L("今日官方模型额度已用完，明日零点重置，也可切换端侧或自定义模型。", "Daily official quota reached. Resets at midnight, or switch to On-Device/Custom.")
                 }
             }
-            return "官方试用模型当前不可用，请检查网络或切换其他模型。"
+            return L("官方试用模型当前不可用，请检查网络或切换其他模型。", "Official trial model is unavailable. Check your network or switch models.")
         case .custom:
-            return "请先在「AI 模型设置」中填写自定义模型的接口地址和模型名称。"
+            return L("请先在「AI 模型设置」中填写自定义模型的接口地址和模型名称。", "Please configure the Base URL and Model Name in AI Model Settings.")
         case .local:
-            return "请先在「AI 模型设置」中安装端侧模型，或切换到官方试用 / 自定义模型。"
+            return L("请先在「AI 模型设置」中安装端侧模型，或切换到官方试用 / 自定义模型。", "Install the on-device model in AI Model Settings, or switch to Official / Custom.")
         }
     }
 
     var privacyNotice: String {
         switch effectiveMode {
         case .official, .auto:
-            return "当前使用官方云端模型，本次输入会加密发送至学伴推理代理（服务端仅统计次数，不保存你的简历或作答内容）。"
+            return L("当前使用官方云端模型，本次输入会加密发送至学伴推理代理（服务端仅统计次数，不保存你的简历或作答内容）。", "Using official cloud proxy. Requests are encrypted in transit; the server only counts quota and never stores your inputs.")
         case .custom:
-            return "当前使用自定义云端模型，本次输入将由本机直接发送至你配置的接口地址，不经过学伴服务器。"
+            return L("当前使用自定义云端模型，本次输入将由本机直接发送至你配置的接口地址，不经过学伴服务器。", "Using your custom endpoint. Requests go directly from this device without passing through StudyPal servers.")
         case .local:
-            return "当前使用端侧模型，所有输入与推理均在这台 iPhone 本机离线完成。"
+            return L("当前使用端侧模型，所有输入与推理均在这台 iPhone 本机离线完成。", "Using on-device model. All processing stays 100% offline on this iPhone.")
         }
     }
 
     var generateButtonLabel: String {
         switch effectiveMode {
-        case .official, .auto: return "使用官方模型生成"
-        case .custom: return "使用自定义模型生成"
-        case .local: return "在设备上生成"
+        case .official, .auto: return L("使用官方模型生成", "Generate with Official Model")
+        case .custom: return L("使用自定义模型生成", "Generate with Custom Model")
+        case .local: return L("在设备上生成", "Generate On-Device")
         }
     }
 
@@ -630,7 +630,15 @@ final class ModelSetup: ObservableObject {
         }
     }
 
+    private func localizedRequest(_ request: CoachRequest) -> CoachRequest {
+        guard AppLanguageManager.currentResolved == .en else { return request }
+        var copy = request
+        copy.instruction += "\n\nIMPORTANT LANGUAGE REQUIREMENT: The user's app language is English. Write all natural-language explanations, summaries, questions, answers, examples, and replies in clear, natural English (keep all JSON keys exactly as specified)."
+        return copy
+    }
+
     private func runGenerate(_ request: CoachRequest, via target: AIProviderMode) async throws -> String {
+        let request = localizedRequest(request)
         switch target {
         case .local:
             guard let localModel = model else {
@@ -673,6 +681,7 @@ final class ModelSetup: ObservableObject {
         via target: AIProviderMode,
         onDelta: @escaping @MainActor (String) -> Void
     ) async throws -> String {
+        let request = localizedRequest(request)
         switch target {
         case .local:
             guard let localModel = model else {
@@ -814,8 +823,8 @@ private enum ModelFile {
 
         var errorDescription: String? {
             switch self {
-            case .response: return "模型下载失败。请稍后重试，或从「文件」导入官方 GGUF。"
-            case .weights: return "模型校验失败。请重新下载官方 Qwen2.5-1.5B-Instruct Q4_K_M GGUF。"
+            case .response: return L("模型下载失败。请稍后重试，或从「文件」导入官方 GGUF。", "Model download failed. Please retry or import the official GGUF from Files.")
+            case .weights: return L("模型校验失败。请重新下载官方 Qwen2.5-1.5B-Instruct Q4_K_M GGUF。", "Model verification failed. Please re-download the official Qwen2.5-1.5B-Instruct Q4_K_M GGUF.")
             }
         }
     }
@@ -823,7 +832,12 @@ private enum ModelFile {
     static let byteCount: Int64 = 1_117_320_736
     private static let name = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
     private static let sha256 = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
-    static let downloadURL = URL(string: "https://modelscope.cn/models/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/master/" + name)!
+    static var downloadURL: URL {
+        if AppLanguageManager.prefersMainlandChinaMirror {
+            return URL(string: "https://modelscope.cn/models/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/master/" + name)!
+        }
+        return URL(string: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/" + name)!
+    }
 
     static func destination() throws -> URL {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,

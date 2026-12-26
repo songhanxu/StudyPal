@@ -6,6 +6,14 @@ enum CourseDifficulty: String, CaseIterable, Identifiable {
     case advanced = "进阶强化"
 
     var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .beginner: return L("零基础入门", "Beginner")
+        case .intermediate: return L("有一定基础", "Intermediate")
+        case .advanced: return L("进阶强化", "Advanced")
+        }
+    }
 }
 
 struct CoachChatMessage: Identifiable, Equatable, Codable {
@@ -24,7 +32,7 @@ struct CoachChatMessage: Identifiable, Equatable, Codable {
 struct CoachRequest: Identifiable {
     let id = UUID()
     let title: String
-    let instruction: String
+    var instruction: String
     let input: String
     var maxOutputTokens: Int?
     var grammar: String?
@@ -594,16 +602,16 @@ enum CoachError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .inputSize: return "输入需在 1 至 \(LocalModel.maxInputCharacters.formatted()) 字符之间。"
-        case .response: return "AI 模型未返回可用文本，请重试。"
-        case .interviewFormat: return "AI 模型生成的面试题缺少内容或出现重复，请重试当前步骤。"
-        case .courseFormat: return "模型没有返回完整的课程讲解和配套练习。请重试，或选择较少的课时。"
-        case .studyMaterialFormat: return "AI 模型生成的知识卡片与自测题格式不完整，请精简资料后重试。"
-        case .outputLimit: return "回答达到长度上限，请精简输入后重试。"
-        case .contextLimit: return "输入超出当前模型的上下文容量，请精简输入后重试。"
-        case .followUpFormat: return "AI 模型未返回完整的答案和追问，请重试。"
-        case .modelLoad: return "无法在此设备上加载端侧模型。请关闭其他 App 后重试，或切换到官方/自定义模型。"
-        case .inference: return "模型推理失败，请重试。"
+        case .inputSize: return L("输入需在 1 至 \(LocalModel.maxInputCharacters.formatted()) 字符之间。", "Input must be between 1 and \(LocalModel.maxInputCharacters.formatted()) characters.")
+        case .response: return L("AI 模型未返回可用文本，请重试。", "AI model returned empty text. Please try again.")
+        case .interviewFormat: return L("AI 模型生成的面试题缺少内容或出现重复，请重试当前步骤。", "Generated interview questions were incomplete or duplicated. Please retry.")
+        case .courseFormat: return L("模型没有返回完整的课程讲解和配套练习。请重试，或选择较少的课时。", "Course output was incomplete. Please retry or choose fewer lessons.")
+        case .studyMaterialFormat: return L("AI 模型生成的知识卡片与自测题格式不完整，请精简资料后重试。", "Generated study cards or quiz format was incomplete. Please retry with shorter text.")
+        case .outputLimit: return L("回答达到长度上限，请精简输入后重试。", "Response hit the output length limit. Please shorten your input and retry.")
+        case .contextLimit: return L("输入超出当前模型的上下文容量，请精简输入后重试。", "Input exceeds the model context limit. Please shorten your input and retry.")
+        case .followUpFormat: return L("AI 模型未返回完整的答案和追问，请重试。", "Model did not return both an answer and follow-up question. Please retry.")
+        case .modelLoad: return L("无法在此设备上加载端侧模型。请关闭其他 App 后重试，或切换到官方/自定义模型。", "Could not load the on-device model. Close other apps or switch to Official/Custom.")
+        case .inference: return L("模型推理失败，请重试。", "Model inference failed. Please try again.")
         case .notConfigured(let message): return message
         case .remote(let message): return message
         }

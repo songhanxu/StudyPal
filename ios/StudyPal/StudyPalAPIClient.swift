@@ -8,10 +8,10 @@ enum StudyPalAPIError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL: return "服务器地址无效。"
-        case .unauthorized: return "登录已失效，请重新登录。"
+        case .invalidURL: return L("服务器地址无效。", "Invalid server URL.")
+        case .unauthorized: return L("登录已失效，请重新登录。", "Session expired. Please sign in again.")
         case .server(let msg): return msg
-        case .network(let msg): return "无法连接服务器：\(msg)"
+        case .network(let msg): return L("无法连接服务器：\(msg)", "Unable to reach server: \(msg)")
         }
     }
 }
@@ -289,6 +289,7 @@ final class StudyPalAPIClient {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        req.setValue(AppLanguageManager.currentResolved.acceptLanguageHeader, forHTTPHeaderField: "Accept-Language")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let bytes: URLSession.AsyncBytes
@@ -385,6 +386,7 @@ final class StudyPalAPIClient {
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        req.setValue(AppLanguageManager.currentResolved.acceptLanguageHeader, forHTTPHeaderField: "Accept-Language")
         if let token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }

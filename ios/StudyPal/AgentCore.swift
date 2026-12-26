@@ -14,10 +14,10 @@ struct LearnerMemoryItem: Codable, Identifiable, Equatable {
 
         var label: String {
             switch self {
-            case .weakness: return "薄弱点"
-            case .preference: return "学习偏好"
-            case .mastered: return "已掌握"
-            case .goal: return "学习目标"
+            case .weakness: return L("薄弱点", "Weak Spot")
+            case .preference: return L("学习偏好", "Preference")
+            case .mastered: return L("已掌握", "Mastered")
+            case .goal: return L("学习目标", "Goal")
             }
         }
 

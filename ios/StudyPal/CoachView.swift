@@ -40,7 +40,7 @@ struct CoachView: View {
                         .padding(.vertical, 4)
                     }
                 } header: {
-                    Text("当前 AI 引擎")
+                    Text(L("当前 AI 引擎", "Active AI Engine"))
                 } footer: {
                     Text(ai.privacyNotice)
                 }
@@ -92,49 +92,49 @@ struct CoachView: View {
                         .padding(.vertical, 4)
                     }
                 } header: {
-                    Text("实时陪练 · \(study.activePack.title)")
+                    Text("\(L("实时陪练", "Live Coaching")) · \(study.activePack.title)")
                 }
 
                 Section {
                     Button {
                         showCourseGenerator = true
                     } label: {
-                        Label("AI 按课时生成课程与练习", systemImage: "wand.and.stars")
+                        Label(L("AI 按课时生成课程与练习", "Generate Lessons & Quizzes with AI"), systemImage: "wand.and.stars")
                     }
                     Button {
                         showTopicQuizGenerator = true
                     } label: {
-                        Label("AI 生成专项练习题", systemImage: "sparkles")
+                        Label(L("AI 生成专项练习题", "Generate Topic Quiz"), systemImage: "sparkles")
                     }
                     NavigationLink {
                         CoachInputView(mode: .explanation)
                     } label: {
-                        Label("知识点精讲", systemImage: "lightbulb")
+                        Label(L("知识点精讲", "Explain a Concept"), systemImage: "lightbulb")
                     }
                     NavigationLink {
                         DocumentQuizGeneratorView()
                     } label: {
-                        Label("导入个人资料生成课程（可选）", systemImage: "doc.text.magnifyingglass")
+                        Label(L("导入个人资料生成课程（可选）", "Import Notes to Course (Optional)"), systemImage: "doc.text.magnifyingglass")
                     }
                     NavigationLink {
                         LearnerMemoryView()
                     } label: {
                         LabeledContent {
-                            Text("\(study.memories.count) 条")
+                            Text(L("\(study.memories.count) 条", "\(study.memories.count)"))
                         } label: {
-                            Label("学习记忆库", systemImage: "brain.head.profile")
+                            Label(L("学习记忆库", "Learner Memory"), systemImage: "brain.head.profile")
                         }
                     }
                     Button {
                         request = .plan(mistakes: study.dueReviewQuestions.isEmpty ? study.mistakes : study.dueReviewQuestions, subject: study.activePack.title)
                     } label: {
-                        Label("制定 3 天复习计划", systemImage: "calendar")
+                        Label(L("制定 3 天复习计划", "Build 3-Day Review Plan"), systemImage: "calendar")
                     }
                     .disabled(study.mistakes.isEmpty && study.dueReviewQuestions.isEmpty)
                 } header: {
-                    Text("课程与学习工具")
+                    Text(L("课程与学习工具", "Courses & Study Tools"))
                 } footer: {
-                    Text("所有 AI 功能都会自动适配「\(study.activePack.mode.displayName)」场景，无需局限于导入文档。")
+                    Text(L("所有 AI 功能都会自动适配「\(study.activePack.mode.displayName)」场景，无需局限于导入文档。", "All AI tools automatically adapt to your \"\(study.activePack.mode.displayName)\" space."))
                 }
 
                 if study.activePack.mode == .interview {
@@ -178,7 +178,7 @@ struct CoachView: View {
                     }
                 }
             }
-            .navigationTitle("AI 教练")
+            .navigationTitle(L("AI 教练", "AI Coach"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     PackSwitcherToolbarMenu(showCreatePack: $showCreatePack)
@@ -800,7 +800,7 @@ struct ModelSetupView: View {
                 localSection
             }
         }
-        .navigationTitle("AI 模型设置")
+        .navigationTitle(L("AI 模型设置", "AI Model Settings"))
         .onAppear {
             if ai.mode == .official || ai.mode == .auto {
                 Task { await ai.refreshOfficialStatus() }
@@ -1032,7 +1032,7 @@ struct LearnerMemoryView: View {
                 }
             }
         }
-        .navigationTitle("学习记忆库")
+        .navigationTitle(L("学习记忆库", "Learner Memory"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !study.memories.isEmpty {

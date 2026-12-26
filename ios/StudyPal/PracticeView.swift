@@ -93,10 +93,10 @@ struct PracticeView: View {
                         HStack(spacing: 12) {
                             IconTile(symbol: "sparkles")
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("AI 定制专项练习")
+                                Text(L("AI 定制专项练习", "Generate Topic Quiz"))
                                     .font(.headline)
                                     .foregroundStyle(.primary)
-                                Text("无需导入资料，按「\(study.activePack.title)」主题随时生成互动练习")
+                                Text(L("无需导入资料，按「\(study.activePack.title)」主题随时生成互动练习", "Create custom interactive questions for \"\(study.activePack.title)\" anytime"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -122,45 +122,45 @@ struct PracticeView: View {
                         .padding(.vertical, 4)
                     }
                 } header: {
-                    Text("互动训练 · \(study.activePack.title)")
+                    Text("\(L("互动训练", "Interactive Training")) · \(study.activePack.title)")
                 }
 
                 Section {
                     Button {
-                        round = PracticeRound(title: "今日间隔复习", questions: dueQuestions)
+                        round = PracticeRound(title: L("今日间隔复习", "Today's Spaced Review"), questions: dueQuestions)
                     } label: {
                         LabeledContent {
                             Text(dueQuestions.count.formatted())
                                 .foregroundStyle(dueQuestions.isEmpty ? Color.secondary : Color.wechatInk)
                                 .fontWeight(.semibold)
                         } label: {
-                            Label("今日待复习（间隔记忆）", systemImage: "clock.arrow.circlepath")
+                            Label(L("今日待复习（间隔记忆）", "Due Today (Spaced Review)"), systemImage: "clock.arrow.circlepath")
                         }
                     }
                     .disabled(dueQuestions.isEmpty)
 
                     Button {
                         let questions = study.randomQuestions.shuffled().prefix(5)
-                        round = PracticeRound(title: "随机练习", questions: Array(questions))
+                        round = PracticeRound(title: L("随机练习", "Quick 5-Question Drill"), questions: Array(questions))
                     } label: {
-                        Label("随机练习 · 5 题", systemImage: "shuffle")
+                        Label(L("随机练习 · 5 题", "Random Drill · 5 Qs"), systemImage: "shuffle")
                     }
                     .disabled(study.randomQuestions.isEmpty)
 
                     Button {
-                        round = PracticeRound(title: "待复习题", questions: study.mistakes)
+                        round = PracticeRound(title: L("待复习题", "To Review"), questions: study.mistakes)
                     } label: {
                         LabeledContent {
                             Text(study.mistakes.count.formatted())
                         } label: {
-                            Label("错题与待复习", systemImage: "arrow.counterclockwise")
+                            Label(L("错题与待复习", "Mistakes & Review"), systemImage: "arrow.counterclockwise")
                         }
                     }
                     .disabled(study.mistakes.isEmpty)
                 } header: {
-                    Text("记忆巩固")
+                    Text(L("记忆巩固", "Retention"))
                 } footer: {
-                    Text("作答后可让 AI 点评追问，并按「忘了 / 模糊 / 已掌握」自评，系统自动安排下次复习时间。")
+                    Text(L("作答后可让 AI 点评追问，并按「忘了 / 模糊 / 已掌握」自评，系统自动安排下次复习时间。", "Answer by voice or text for AI feedback, then rate Again / Hard / Mastered to schedule your next review."))
                 }
 
                 if !study.interviewQuestions.isEmpty {
@@ -218,7 +218,7 @@ struct PracticeView: View {
                     }
                 }
             }
-            .navigationTitle("练习")
+            .navigationTitle(L("练习", "Practice"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     PackSwitcherToolbarMenu(showCreatePack: $showCreatePack)

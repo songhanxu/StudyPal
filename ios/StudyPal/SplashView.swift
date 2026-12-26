@@ -16,10 +16,10 @@ struct SplashView: View {
                 .frame(width: 140, height: 176)
                 .overlay(alignment: .top) {
                     VStack(spacing: 6) {
-                        Text("学伴")
+                        Text(L("学伴", "StudyPal"))
                             .font(.system(size: 30, weight: .semibold))
-                            .tracking(6)
-                        Text("懂你的 AI 学习教练")
+                            .tracking(L("学伴", "StudyPal") == "学伴" ? 6 : 2)
+                        Text(L("懂你的 AI 学习教练", "Your AI Study Coach"))
                             .font(.subheadline)
                             .opacity(0.85)
                     }

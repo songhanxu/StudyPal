@@ -16,8 +16,63 @@ import {
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
 
-function sendJSON(res, statusCode, payload, extraHeaders = {}) {
-  const body = JSON.stringify(payload);
+function isEnglishRequest(req) {
+  const header = String(req.headers['accept-language'] || '').trim().toLowerCase();
+  if (!header) return false;
+  const primary = header.split(',')[0].trim();
+  return primary.startsWith('en');
+}
+
+function localizeServerError(message, isEn) {
+  if (!isEn || typeof message !== 'string') return message;
+  const exactMap = {
+    '请求体过大': 'Request payload is too large.',
+    '无效的 JSON 请求体': 'Invalid JSON request body.',
+    '请求过于频繁，请稍后再试': 'Too many requests. Please try again later.',
+    '请求过于频繁，请稍后再试。': 'Too many requests. Please try again later.',
+    '请先阅读并同意用户协议与隐私政策': 'Please read and agree to the Terms of Service and Privacy Policy first.',
+    '账号名需为 3–48 位字母、数字、下划线或邮箱': 'Username must be 3–48 characters (letters, numbers, underscore, or email).',
+    '密码至少需要 6 位字符': 'Password must be at least 6 characters.',
+    '该账号名已被注册，请直接登录或更换账号名': 'This username is already registered. Please sign in or choose another.',
+    '该账号名已被注册，请更换账号名': 'This username is already taken. Please choose another.',
+    '登录尝试过于频繁，请稍后再试': 'Too many sign-in attempts. Please try again later.',
+    '该账号登录尝试过于频繁，请稍后再试': 'Too many sign-in attempts for this account. Please try again later.',
+    '请输入账号名和密码': 'Please enter your username and password.',
+    '账号名或密码不正确': 'Incorrect username or password.',
+    '登录已失效，请重新登录': 'Session expired. Please sign in again.',
+    '昵称需在 1–48 个字符之间': 'Display name must be between 1 and 48 characters.',
+    '当前已是正式账号': 'This account is already a registered account.',
+    '缺少 pack id': 'Missing study pack ID.',
+    '服务器内部错误': 'Internal server error.',
+    '官方试用模型暂未在服务端配置，请切换到端侧模型或自定义模型。':
+      'Official trial model is not configured on the server yet. Switch to On-Device or Custom Model.',
+    'AI 服务当前并发繁忙或上一条请求尚未完成，请稍候再试。':
+      'AI service is busy or your previous request is still running. Please try again shortly.',
+    '输入内容为空或超出长度限制（最多 20,000 字符）。':
+      'Input is empty or exceeds the 20,000-character limit.',
+    '官方模型响应超时，请稍后重试。': 'Official model timed out. Please try again.',
+    '官方模型调用失败，请稍后重试。': 'Official model request failed. Please try again.',
+    '官方模型未返回有效文本，请重试': 'Official model returned empty text. Please try again.',
+  };
+  if (exactMap[message]) return exactMap[message];
+  if (message.startsWith('访客今日免费试用额度')) {
+    return 'Daily guest trial quota reached. Upgrade to a registered account for higher daily quota, or switch to On-Device / Custom Model.';
+  }
+  if (message.startsWith('今日官方模型免费额度已用完')) {
+    return 'Daily official model quota reached. Resets at midnight (UTC+8), or switch to On-Device / Custom Model.';
+  }
+  if (message.startsWith('官方模型调用失败：')) {
+    return 'Official model error: ' + message.slice('官方模型调用失败：'.length);
+  }
+  return message;
+}
+
+function sendJSON(res, statusCode, payload, extraHeaders = {}, req = null) {
+  let finalPayload = payload;
+  if (req && payload && typeof payload === 'object' && typeof payload.error === 'string' && isEnglishRequest(req)) {
+    finalPayload = { ...payload, error: localizeServerError(payload.error, true) };
+  }
+  const body = JSON.stringify(finalPayload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
@@ -389,9 +444,11 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
     if (origin && allowedOrigins.has(origin)) {
       corsHeaders['Access-Control-Allow-Origin'] = origin;
       corsHeaders['Vary'] = 'Origin';
-      corsHeaders['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
+      corsHeaders['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Accept-Language';
       corsHeaders['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
     }
+
+    const replyJSON = (statusCode, payload) => sendJSON(res, statusCode, payload, corsHeaders, req);
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204, corsHeaders);
@@ -404,34 +461,34 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
 
     try {
       if (req.method === 'GET' && pathname === '/health') {
-        sendJSON(res, 200, { status: 'ok', service: 'studypal-api' }, corsHeaders);
+        replyJSON(200, { status: 'ok', service: 'studypal-api' });
         return;
       }
 
       // ── Auth: Register ──────────────────────────────────────────────
       if (req.method === 'POST' && pathname === '/api/v1/auth/register') {
         if (!authRateLimit(`reg:${clientIP(req)}`)) {
-          sendJSON(res, 429, { error: '请求过于频繁，请稍后再试' }, corsHeaders);
+          replyJSON(429, { error: '请求过于频繁，请稍后再试' });
           return;
         }
         const body = await readJSONBody(req);
         if (body.agreedPolicy === false) {
-          sendJSON(res, 400, { error: '请先阅读并同意用户协议与隐私政策' }, corsHeaders);
+          replyJSON(400, { error: '请先阅读并同意用户协议与隐私政策' });
           return;
         }
         const username = normalizeUsername(body.username);
         if (!isValidUsername(username)) {
-          sendJSON(res, 400, { error: '账号名需为 3–48 位字母、数字、下划线或邮箱' }, corsHeaders);
+          replyJSON(400, { error: '账号名需为 3–48 位字母、数字、下划线或邮箱' });
           return;
         }
         const password = String(body.password || '');
         if (password.length < 6) {
-          sendJSON(res, 400, { error: '密码至少需要 6 位字符' }, corsHeaders);
+          replyJSON(400, { error: '密码至少需要 6 位字符' });
           return;
         }
         const existing = db.prepare('SELECT id FROM users WHERE username = ? LIMIT 1').get(username);
         if (existing) {
-          sendJSON(res, 409, { error: '该账号名已被注册，请直接登录或更换账号名' }, corsHeaders);
+          replyJSON(409, { error: '该账号名已被注册，请直接登录或更换账号名' });
           return;
         }
 
@@ -448,7 +505,7 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
 
         const session = createSession(db, id);
         const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-        sendJSON(res, 201, { token: session.token, user: formatUser(userRow) }, corsHeaders);
+        replyJSON(201, { token: session.token, user: formatUser(userRow) });
         return;
       }
 
@@ -456,23 +513,23 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
       if (req.method === 'POST' && pathname === '/api/v1/auth/login') {
         const ip = clientIP(req);
         if (!authRateLimit(`login-ip:${ip}`)) {
-          sendJSON(res, 429, { error: '登录尝试过于频繁，请稍后再试' }, corsHeaders);
+          replyJSON(429, { error: '登录尝试过于频繁，请稍后再试' });
           return;
         }
         const body = await readJSONBody(req);
         const username = normalizeUsername(body.username);
         const password = String(body.password || '');
         if (!username || !password) {
-          sendJSON(res, 400, { error: '请输入账号名和密码' }, corsHeaders);
+          replyJSON(400, { error: '请输入账号名和密码' });
           return;
         }
         if (!authRateLimit(`login-u:${username}`)) {
-          sendJSON(res, 429, { error: '该账号登录尝试过于频繁，请稍后再试' }, corsHeaders);
+          replyJSON(429, { error: '该账号登录尝试过于频繁，请稍后再试' });
           return;
         }
         const row = db.prepare('SELECT * FROM users WHERE username = ? LIMIT 1').get(username);
         if (!row || !verifyPassword(password, row.password_salt, row.password_hash)) {
-          sendJSON(res, 401, { error: '账号名或密码不正确' }, corsHeaders);
+          replyJSON(401, { error: '账号名或密码不正确' });
           return;
         }
 
@@ -481,19 +538,19 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
         row.last_login_at = now;
 
         const session = createSession(db, row.id);
-        sendJSON(res, 200, { token: session.token, user: formatUser(row) }, corsHeaders);
+        replyJSON(200, { token: session.token, user: formatUser(row) });
         return;
       }
 
       // ── Auth: Guest Session ─────────────────────────────────────────
       if (req.method === 'POST' && pathname === '/api/v1/auth/guest') {
         if (!authRateLimit(`guest:${clientIP(req)}`)) {
-          sendJSON(res, 429, { error: '请求过于频繁，请稍后再试' }, corsHeaders);
+          replyJSON(429, { error: '请求过于频繁，请稍后再试' });
           return;
         }
         const body = await readJSONBody(req);
         if (body.agreedPolicy === false) {
-          sendJSON(res, 400, { error: '请先阅读并同意用户协议与隐私政策' }, corsHeaders);
+          replyJSON(400, { error: '请先阅读并同意用户协议与隐私政策' });
           return;
         }
         const now = Date.now();
@@ -505,20 +562,20 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
 
         const session = createSession(db, id);
         const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-        sendJSON(res, 201, { token: session.token, user: formatUser(userRow) }, corsHeaders);
+        replyJSON(201, { token: session.token, user: formatUser(userRow) });
         return;
       }
 
       // ── Authenticated Routes ────────────────────────────────────────
       const auth = authenticateBearer(db, req.headers.authorization);
       if (!auth) {
-        sendJSON(res, 401, { error: '登录已失效，请重新登录' }, corsHeaders);
+        replyJSON(401, { error: '登录已失效，请重新登录' });
         return;
       }
       const userId = auth.user.id;
 
       if (req.method === 'GET' && pathname === '/api/v1/auth/me') {
-        sendJSON(res, 200, { user: auth.user }, corsHeaders);
+        replyJSON(200, { user: auth.user });
         return;
       }
 
@@ -526,34 +583,34 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
         const body = await readJSONBody(req);
         const displayName = String(body.displayName || '').trim();
         if (!displayName || displayName.length > 48) {
-          sendJSON(res, 400, { error: '昵称需在 1–48 个字符之间' }, corsHeaders);
+          replyJSON(400, { error: '昵称需在 1–48 个字符之间' });
           return;
         }
         db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(displayName, userId);
         const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-        sendJSON(res, 200, { user: formatUser(updated) }, corsHeaders);
+        replyJSON(200, { user: formatUser(updated) });
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/v1/auth/upgrade') {
         if (!auth.user.isGuest) {
-          sendJSON(res, 400, { error: '当前已是正式账号' }, corsHeaders);
+          replyJSON(400, { error: '当前已是正式账号' });
           return;
         }
         const body = await readJSONBody(req);
         const username = normalizeUsername(body.username);
         if (!isValidUsername(username)) {
-          sendJSON(res, 400, { error: '账号名需为 3–48 位字母、数字、下划线或邮箱' }, corsHeaders);
+          replyJSON(400, { error: '账号名需为 3–48 位字母、数字、下划线或邮箱' });
           return;
         }
         const password = String(body.password || '');
         if (password.length < 6) {
-          sendJSON(res, 400, { error: '密码至少需要 6 位字符' }, corsHeaders);
+          replyJSON(400, { error: '密码至少需要 6 位字符' });
           return;
         }
         const existing = db.prepare('SELECT id FROM users WHERE username = ? LIMIT 1').get(username);
         if (existing) {
-          sendJSON(res, 409, { error: '该账号名已被注册，请更换账号名' }, corsHeaders);
+          replyJSON(409, { error: '该账号名已被注册，请更换账号名' });
           return;
         }
         const displayName = String(body.displayName || '').trim() || auth.user.displayName || username;
@@ -570,20 +627,20 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
         const session = createSession(db, userId);
         const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-        sendJSON(res, 200, { token: session.token, user: formatUser(updated) }, corsHeaders);
+        replyJSON(200, { token: session.token, user: formatUser(updated) });
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/v1/auth/logout') {
         db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(auth.tokenHash);
-        sendJSON(res, 200, { ok: true }, corsHeaders);
+        replyJSON(200, { ok: true });
         return;
       }
 
       if (req.method === 'DELETE' && pathname === '/api/v1/auth/me') {
         db.prepare('DELETE FROM ai_usage WHERE scope = ?').run(userId);
         db.prepare('DELETE FROM users WHERE id = ?').run(userId);
-        sendJSON(res, 200, { ok: true }, corsHeaders);
+        replyJSON(200, { ok: true });
         return;
       }
 
@@ -606,11 +663,11 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
         }
         const isAdmin = auth.user.role === 'admin';
         if (!isAdmin && !aiRateLimit(`ai:${userId}`)) {
-          sendJSON(res, 429, { error: '请求过于频繁，请稍后再试。' }, corsHeaders);
+          replyJSON(429, { error: '请求过于频繁，请稍后再试。' });
           return;
         }
         if (activeAIUsers.has(userId) || activeAIUsers.size >= aiConfig.concurrency) {
-          sendJSON(res, 429, { error: 'AI 服务当前并发繁忙或上一条请求尚未完成，请稍候再试。' }, corsHeaders);
+          replyJSON(429, { error: 'AI 服务当前并发繁忙或上一条请求尚未完成，请稍候再试。' });
           return;
         }
 
@@ -642,7 +699,7 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
         const instruction = String(body.instruction || '').trim();
         const input = String(body.input || '').trim();
         if (!input || input.length > 20_000 || instruction.length > 10_000) {
-          sendJSON(res, 400, { error: '输入内容为空或超出长度限制（最多 20,000 字符）。' }, corsHeaders);
+          replyJSON(400, { error: '输入内容为空或超出长度限制（最多 20,000 字符）。' });
           return;
         }
 
@@ -698,7 +755,7 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
               err?.name === 'AbortError'
                 ? '官方模型响应超时，请稍后重试。'
                 : err?.message || '官方模型调用失败，请稍后重试。';
-            writeEvent({ error: msg });
+            writeEvent({ error: localizeServerError(msg, isEnglishRequest(req)) });
             res.end();
             return;
           } finally {
@@ -749,7 +806,7 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
             err?.name === 'AbortError'
               ? '官方模型响应超时，请稍后重试。'
               : err?.message || '官方模型调用失败，请稍后重试。';
-          sendJSON(res, status, { error: msg }, corsHeaders);
+          replyJSON(status, { error: msg });
           return;
         } finally {
           activeAIUsers.delete(userId);
@@ -821,14 +878,14 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
           createdAt: r.created_at,
         }));
 
-        sendJSON(res, 200, { packs, progress, documents }, corsHeaders);
+        replyJSON(200, { packs, progress, documents });
         return;
       }
 
       if (pathname.startsWith('/api/v1/sync/packs/')) {
         const packId = decodeURIComponent(pathname.slice('/api/v1/sync/packs/'.length));
         if (!packId) {
-          sendJSON(res, 400, { error: '缺少 pack id' }, corsHeaders);
+          replyJSON(400, { error: '缺少 pack id' });
           return;
         }
         if (req.method === 'PUT') {
@@ -858,14 +915,14 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
             Number(body.createdAt) || now,
             now
           );
-          sendJSON(res, 200, { ok: true }, corsHeaders);
+          replyJSON(200, { ok: true });
           return;
         }
         if (req.method === 'DELETE') {
           db.prepare('DELETE FROM study_packs WHERE owner_id = ? AND id = ?').run(userId, packId);
           db.prepare('DELETE FROM study_progress WHERE owner_id = ? AND pack_id = ?').run(userId, packId);
           db.prepare('DELETE FROM study_documents WHERE owner_id = ? AND pack_id = ?').run(userId, packId);
-          sendJSON(res, 200, { ok: true }, corsHeaders);
+          replyJSON(200, { ok: true });
           return;
         }
       }
@@ -881,7 +938,7 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
             progress_json = excluded.progress_json,
             updated_at = excluded.updated_at
         `).run(userId, packId, String(body.progressJSON || '{}'), now);
-        sendJSON(res, 200, { ok: true }, corsHeaders);
+        replyJSON(200, { ok: true });
         return;
       }
 
@@ -906,21 +963,21 @@ export function createApp({ db = openDatabase(), officialAI = {}, admin = {}, fe
             String(body.content || ''),
             Number(body.createdAt) || now
           );
-          sendJSON(res, 200, { ok: true }, corsHeaders);
+          replyJSON(200, { ok: true });
           return;
         }
         if (req.method === 'DELETE') {
           db.prepare('DELETE FROM study_documents WHERE owner_id = ? AND id = ?').run(userId, docId);
-          sendJSON(res, 200, { ok: true }, corsHeaders);
+          replyJSON(200, { ok: true });
           return;
         }
       }
 
-      sendJSON(res, 404, { error: 'Not Found' }, corsHeaders);
+      replyJSON(404, { error: 'Not Found' });
     } catch (err) {
       const code = err?.statusCode || 500;
       const msg = code < 500 ? err.message : '服务器内部错误';
-      sendJSON(res, code, { error: msg }, corsHeaders);
+      replyJSON(code, { error: msg });
     }
   });
 

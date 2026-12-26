@@ -1,12 +1,20 @@
 import SwiftUI
 
 struct AuthView: View {
-    private enum Mode: String, CaseIterable {
-        case login = "登录"
-        case register = "注册"
+    private enum Mode: CaseIterable {
+        case login
+        case register
+
+        var title: String {
+            switch self {
+            case .login: return L("登录", "Sign In")
+            case .register: return L("注册", "Sign Up")
+            }
+        }
     }
 
     @EnvironmentObject private var auth: AuthManager
+    @EnvironmentObject private var language: AppLanguageManager
     @State private var mode: Mode = .login
     @State private var username = ""
     @State private var displayName = ""
@@ -28,6 +36,27 @@ struct AuthView: View {
             }
             .background(Color.studyBackground)
             .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ForEach(AppLanguageOption.allCases) { opt in
+                            Button {
+                                language.option = opt
+                            } label: {
+                                if language.option == opt {
+                                    Label(opt.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(opt.displayName)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(language.option.shortName, systemImage: "globe")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.wechatInk)
+                    }
+                }
+            }
             .sheet(isPresented: $showPolicy) {
                 NavigationStack { LegalPolicyView() }
             }
@@ -37,9 +66,12 @@ struct AuthView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             IconTile(symbol: "books.vertical.fill")
-            Text("学伴")
+            Text(L("学伴", "StudyPal"))
                 .font(.largeTitle.bold())
-            Text("通用 AI 学习助手 · 云端账号验证与跨设备同步，支持任意学科资料自动出题、间隔复习与离线端侧 AI 教练。内置「Agent 求职与面试」试用包。")
+            Text(L(
+                "通用 AI 学习助手 · 支持任意学科 AI 定制课程、专项练习、间隔复习与多引擎（官方/自定义/端侧离线）AI 教练。",
+                "Your universal AI study coach — auto-generate lessons and quizzes for any subject, practice with spaced repetition, and switch seamlessly between Official, Custom, and On-Device AI."
+            ))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -48,16 +80,16 @@ struct AuthView: View {
 
     private var formCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("认证方式", selection: $mode) {
+            Picker(L("认证方式", "Auth Mode"), selection: $mode) {
                 ForEach(Mode.allCases, id: \.self) { item in
-                    Text(item.rawValue).tag(item)
+                    Text(item.title).tag(item)
                 }
             }
             .pickerStyle(.segmented)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("账号名 / 邮箱").font(.footnote).foregroundStyle(.secondary)
-                TextField("请输入 3–48 位账号名或邮箱", text: $username)
+                Text(L("账号名 / 邮箱", "Username or Email")).font(.footnote).foregroundStyle(.secondary)
+                TextField(L("请输入 3–48 位账号名或邮箱", "3–48 characters or email"), text: $username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(12)
@@ -66,16 +98,16 @@ struct AuthView: View {
 
             if mode == .register {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("昵称（可选）").font(.footnote).foregroundStyle(.secondary)
-                    TextField("例如：小王", text: $displayName)
+                    Text(L("昵称（可选）", "Display Name (Optional)")).font(.footnote).foregroundStyle(.secondary)
+                    TextField(L("例如：小王", "e.g. Alex"), text: $displayName)
                         .padding(12)
                         .background(Color.studyBackground, in: RoundedRectangle(cornerRadius: 10))
                 }
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("密码").font(.footnote).foregroundStyle(.secondary)
-                SecureField("至少 6 位字符", text: $password)
+                Text(L("密码", "Password")).font(.footnote).foregroundStyle(.secondary)
+                SecureField(L("至少 6 位字符", "At least 6 characters"), text: $password)
                     .padding(12)
                     .background(Color.studyBackground, in: RoundedRectangle(cornerRadius: 10))
             }
@@ -100,9 +132,9 @@ struct AuthView: View {
             }
             .buttonStyle(.plain)
             VStack(alignment: .leading, spacing: 2) {
-                Text("我已阅读并同意《用户协议与隐私政策》")
+                Text(L("我已阅读并同意《用户协议与隐私政策》", "I have read and agree to the Terms & Privacy Policy"))
                     .font(.footnote)
-                Button("查看全文（服务端验证账号 + 本地离线缓存）") {
+                Button(L("查看全文（服务端验证账号 + 本地离线缓存）", "Read full policy (account sync & local privacy)")) {
                     showPolicy = true
                 }
                 .font(.caption)
@@ -120,7 +152,7 @@ struct AuthView: View {
                 if auth.isBusy {
                     ProgressView()
                 } else {
-                    Text(mode == .login ? "登录学伴" : "创建账号并进入")
+                    Text(mode == .login ? L("登录学伴", "Sign In") : L("创建账号并进入", "Create Account"))
                 }
             }
             .buttonStyle(ActionButton())
@@ -136,7 +168,7 @@ struct AuthView: View {
                     }
                 }
             } label: {
-                Text("访客快速试用（稍后可升级为正式账号）")
+                Text(L("访客快速试用（稍后可升级为正式账号）", "Try as Guest (Upgrade Anytime)"))
                     .font(.subheadline.weight(.medium))
                     .frame(maxWidth: .infinity)
                     .padding(12)
@@ -170,28 +202,37 @@ struct LegalPolicyView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("学伴用户协议与隐私政策（v1.0）").font(.title3.bold())
-                Text("1. 账号验证与云端同步")
+                Text(L("学伴用户协议与隐私政策（v1.0）", "StudyPal Terms of Service & Privacy Policy (v1.0)")).font(.title3.bold())
+                Text(L("1. 账号验证与云端同步", "1. Account Security & Cloud Sync"))
                     .font(.headline)
-                Text("学伴在服务端使用高强度加盐哈希（scrypt）验证您的账号与密码，不保存明文密码；学习空间、导入资料与复习进度按账号严格隔离并同步至云端，同时在手机本地 SQLite 缓存以支持断网离线学习。")
+                Text(L(
+                    "学伴在服务端使用高强度加盐哈希（scrypt）验证您的账号与密码，不保存明文密码；学习空间、导入资料与复习进度按账号严格隔离并同步至云端，同时在手机本地 SQLite 缓存以支持断网离线学习。",
+                    "StudyPal verifies passwords using salted scrypt hashing and never stores plaintext passwords. Your study spaces, documents, and progress are strictly isolated per account, cached locally in SQLite for offline access, and synced securely."
+                ))
                     .font(.subheadline).foregroundStyle(.secondary)
-                Text("2. 端侧大模型与语音权限")
+                Text(L("2. 多引擎 AI 与语音权限", "2. AI Engines & Speech Permissions"))
                     .font(.headline)
-                Text("端侧模型（GGUF）在您主动下载或导入后保存在本机运行。语音作答仅在您点击录音时请求麦克风与本机语音识别权限。")
+                Text(L(
+                    "官方试用模型通过加密通道转发，服务端仅统计调用次数，不落盘保存您的聊天、作答或简历内容；自定义模型的 API Key 仅加密存储在您的本机钥匙串并直连您指定的接口；端侧模型（GGUF）完全在您的设备本地离线运行。语音作答仅在您按住说话时请求麦克风与语音识别权限。",
+                    "Official trial requests are encrypted in transit; our server only tracks daily quota counts and never persists your prompts, answers, or resumes. Custom API keys are stored solely in your device Keychain and sent directly to your configured endpoint. On-device GGUF models run 100% offline. Microphone and Speech Recognition permissions are requested only when you use voice input."
+                ))
                     .font(.subheadline).foregroundStyle(.secondary)
-                Text("3. 账号注销与数据导出")
+                Text(L("3. 账号注销与数据删除", "3. Account Deletion & Data Control"))
                     .font(.headline)
-                Text("您可随时在「我的 → 账号与隔离」中注销账号，服务端与本机关联的所有学习空间、资料、进度与会话都将被永久清除。")
+                Text(L(
+                    "您可随时在「我的 → 账号与隔离」中永久注销账号，服务端与本机关联的所有学习空间、资料、进度、记忆与会话都将被彻底清除。",
+                    "You may permanently delete your account at any time under Me → Account. All associated study spaces, documents, progress, memories, and sessions on both server and device will be permanently erased."
+                ))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             .padding()
         }
         .background(Color.studyBackground)
-        .navigationTitle("协议与隐私")
+        .navigationTitle(L("协议与隐私", "Terms & Privacy"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("完成") { dismiss() }
+                Button(L("完成", "Done")) { dismiss() }
             }
         }
     }

@@ -15,8 +15,8 @@ struct UserAccount: Codable, Identifiable, Equatable {
     var isAdmin: Bool { role == "admin" }
 
     var badgeText: String {
-        if isAdmin { return "管理员" }
-        return isGuest ? "访客试用" : "正式账号"
+        if isAdmin { return L("管理员", "Admin") }
+        return isGuest ? L("访客试用", "Guest") : L("正式账号", "Member")
     }
 }
 
@@ -28,10 +28,10 @@ enum AuthError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidUsername: return "账号名需为 3–48 位字母、数字、下划线或邮箱。"
-        case .weakPassword: return "密码至少需要 6 位字符。"
-        case .policyNotAgreed: return "请先阅读并同意用户协议与隐私政策。"
-        case .notSignedIn: return "当前未登录账号。"
+        case .invalidUsername: return L("账号名需为 3–48 位字母、数字、下划线或邮箱。", "Username must be 3–48 characters (letters, numbers, underscore, or email).")
+        case .weakPassword: return L("密码至少需要 6 位字符。", "Password must be at least 6 characters.")
+        case .policyNotAgreed: return L("请先阅读并同意用户协议与隐私政策。", "Please read and agree to the Terms of Service and Privacy Policy first.")
+        case .notSignedIn: return L("当前未登录账号。", "You are not signed in.")
         }
     }
 }
