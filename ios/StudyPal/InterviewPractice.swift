@@ -16,7 +16,7 @@ struct InterviewPractice: Codable {
 
     var displayTitle: String {
         let name = roleName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.flatMap { $0.isEmpty ? nil : $0 } ?? directions.first?.name ?? "岗位面试"
+        return name.flatMap { $0.isEmpty ? nil : $0 } ?? directions.first?.name ?? L("岗位面试", "Mock Interview")
     }
 
 }
@@ -68,7 +68,7 @@ struct InterviewPlan: Decodable {
 
     func additionalTopicRequest(original: CoachRequest) -> CoachRequest {
         let existing = topics.map { "- \($0.prompt.prefix(150))" }.joined(separator: "\n")
-        return CoachRequest(title: "补充面试题", instruction: """
+        return CoachRequest(title: L("补充面试题", "Additional Question"), instruction: """
             根据岗位与简历只出一道具体的中文面试题，考察现有题目未涉及的知识或工程实践。
             返回一个 JSON 对象，prompt 是面试疑问句，direction 是实际技术主题，context 是岗位与简历依据。
             """, input: """
@@ -91,7 +91,7 @@ struct InterviewPlan: Decodable {
 
     func questionRequest(at index: Int) -> CoachRequest {
         let topic = topics[index]
-        return CoachRequest(title: "扩展模拟面试题", instruction: """
+        return CoachRequest(title: L("扩展模拟面试题", "Interview Question Detail"), instruction: """
             用中文给这道面试题补充具体解读、参考答案和 3 道不同的追问。
             按题目涉及的技术给出实现步骤和工程取舍，主回答控制在 120 字以内。
             三道追问依次考察实现、故障处理、效果验证，每条给出具体的参考答案，不超过 70 字。

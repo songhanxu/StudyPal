@@ -32,7 +32,7 @@ struct SplashView: View {
         }
         .ignoresSafeArea()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("学伴，懂你的 AI 学习教练")
+        .accessibilityLabel(L("学伴，懂你的 AI 学习教练", "StudyPal, your AI study coach"))
         .onChange(of: scenePhase, initial: true) { _, phase in
             // The system launch screen can still cover the first SwiftUI frame.
             guard phase == .active, !started else { return }

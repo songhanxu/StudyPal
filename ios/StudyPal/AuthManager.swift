@@ -143,7 +143,7 @@ final class AuthManager: ObservableObject {
     func signIn(username rawUsername: String, password: String) async throws {
         let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !username.isEmpty, !password.isEmpty else {
-            throw StudyPalAPIError.server("请输入账号名和密码")
+            throw StudyPalAPIError.server(L("请输入账号名和密码", "Please enter username and password."))
         }
 
         isBusy = true

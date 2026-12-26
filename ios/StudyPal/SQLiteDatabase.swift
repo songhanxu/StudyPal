@@ -10,9 +10,9 @@ enum DatabaseError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .openFailed(let msg): return "无法打开本地数据库：\(msg)"
-        case .executeFailed(let msg): return "数据库写入失败：\(msg)"
-        case .prepareFailed(let msg): return "数据库查询准备失败：\(msg)"
+        case .openFailed(let msg): return L("无法打开本地数据库：\(msg)", "Could not open local database: \(msg)")
+        case .executeFailed(let msg): return L("数据库写入失败：\(msg)", "Database write failed: \(msg)")
+        case .prepareFailed(let msg): return L("数据库查询准备失败：\(msg)", "Database query failed: \(msg)")
         }
     }
 }

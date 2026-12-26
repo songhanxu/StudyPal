@@ -52,7 +52,7 @@ private final class StudySpeechSession: @unchecked Sendable {
                 let input = engine.inputNode
                 let format = input.outputFormat(forBus: 0)
                 guard format.sampleRate > 0, format.channelCount > 0 else {
-                    onFail("没有找到可用的麦克风")
+                    onFail(L("没有找到可用的麦克风", "No available microphone found."))
                     return
                 }
                 let req = SFSpeechAudioBufferRecognitionRequest()
@@ -74,7 +74,7 @@ private final class StudySpeechSession: @unchecked Sendable {
                 }
             } catch {
                 stopEngine()
-                onFail("无法启动录音：\(error.localizedDescription)")
+                onFail(L("无法启动录音：\(error.localizedDescription)", "Could not start recording: \(error.localizedDescription)"))
             }
         }
     }
@@ -163,7 +163,7 @@ final class SpeechRecognizer: ObservableObject {
         if speechOK && micOK {
             prepare()
         } else {
-            error = "需要麦克风和语音识别权限，请在「设置」中允许"
+            error = L("需要麦克风和语音识别权限，请在「设置」中允许", "Microphone and Speech Recognition permissions are required in Settings.")
         }
     }
 
@@ -177,7 +177,7 @@ final class SpeechRecognizer: ObservableObject {
             if undecided {
                 Task { await requestPermissions() }
             } else {
-                error = "需要麦克风和语音识别权限，请在「设置」中允许"
+                error = L("需要麦克风和语音识别权限，请在「设置」中允许", "Microphone and Speech Recognition permissions are required in Settings.")
             }
             return false
         }
@@ -240,7 +240,7 @@ final class SpeechRecognizer: ObservableObject {
         session.cancel()
         reset()
         if text.isEmpty {
-            error = "没听清，再说一次吧"
+            error = L("没听清，再说一次吧", "Didn't catch that — please try again.")
         } else {
             onText(text)
         }
@@ -330,7 +330,7 @@ struct ChatComposer: View {
                         .frame(width: 34, height: 34)
                         .background(Color.wechat, in: Circle())
                 }
-                .accessibilityLabel("发送")
+                .accessibilityLabel(L("发送", "Send"))
                 .padding(5)
                 .transition(.scale.combined(with: .opacity))
             } else if speech != nil {
@@ -343,7 +343,7 @@ struct ChatComposer: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 34, height: 34)
                 }
-                .accessibilityLabel("切换到按住说话")
+                .accessibilityLabel(L("切换到按住说话", "Switch to voice input"))
                 .padding(5)
             } else {
                 Color.clear.frame(width: 8, height: 44)
@@ -424,7 +424,7 @@ private struct VoiceBar: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(placeholder)
-        .accessibilityHint("轻点打字，按住说话，松开发送，上滑取消")
+        .accessibilityHint(L("轻点打字，按住说话，松开发送，上滑取消", "Tap to type, hold to speak, release to send, slide up to cancel"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onTap() }
     }

@@ -9,9 +9,9 @@ final class InterviewGeneration: ObservableObject {
 
         var summary: String {
             switch self {
-            case .running: return "正在生成"
-            case .succeeded: return "已生成"
-            case .failed: return "生成失败"
+            case .running: return L("正在生成", "Generating")
+            case .succeeded: return L("已生成", "Ready")
+            case .failed: return L("生成失败", "Failed")
             }
         }
     }
@@ -22,17 +22,17 @@ final class InterviewGeneration: ObservableObject {
         var questions: [SimulationQuestion] = []
 
         var title: String {
-            request.interviewRole ?? plan?.roleName.trimmingCharacters(in: .whitespacesAndNewlines) ?? "岗位面试"
+            request.interviewRole ?? plan?.roleName.trimmingCharacters(in: .whitespacesAndNewlines) ?? L("岗位面试", "Mock Interview")
         }
 
         var step: String {
-            guard let plan else { return "岗位分析" }
-            if plan.topics.count < InterviewPlan.questionCount { return "补充面试题" }
-            return "第 \(questions.count + 1) / \(plan.topics.count) 题"
+            guard let plan else { return L("岗位分析", "Role Analysis") }
+            if plan.topics.count < InterviewPlan.questionCount { return L("补充面试题", "More Questions") }
+            return L("第 \(questions.count + 1) / \(plan.topics.count) 题", "Question \(questions.count + 1) / \(plan.topics.count)")
         }
     }
 
-    @Published private(set) var activeTitle = "岗位面试"
+    @Published private(set) var activeTitle = L("岗位面试", "Mock Interview")
 
     private var storage: InterviewStorage?
     private var currentUserID: String?
@@ -60,7 +60,7 @@ final class InterviewGeneration: ObservableObject {
         draftSaveError = nil
         historySaveError = nil
         state = nil
-        activeTitle = "岗位面试"
+        activeTitle = L("岗位面试", "Mock Interview")
 
         guard let userID, !userID.isEmpty else {
             storage = nil
@@ -81,7 +81,7 @@ final class InterviewGeneration: ObservableObject {
         guard let storage else {
             draft = InterviewDraft()
             history = []
-            draftSaveError = "无法打开本机存储。"
+            draftSaveError = L("无法打开本机存储。", "Could not open local storage.")
             historySaveError = draftSaveError
             return
         }
@@ -90,7 +90,7 @@ final class InterviewGeneration: ObservableObject {
         } catch {
             unreadableFiles.insert(.draft)
             draft = InterviewDraft()
-            draftSaveError = "无法读取本机面试草稿，原文件已保留。"
+            draftSaveError = L("无法读取本机面试草稿，原文件已保留。", "Could not read saved draft. Original file preserved.")
         }
         do {
             history = try storage.load([InterviewRecord].self, from: .history) ?? []
@@ -103,20 +103,20 @@ final class InterviewGeneration: ObservableObject {
         } catch {
             unreadableFiles.insert(.history)
             history = []
-            historySaveError = "无法读取本机出题记录，原文件已保留。"
+            historySaveError = L("无法读取本机出题记录，原文件已保留。", "Could not read interview history. Original file preserved.")
         }
     }
 
     private func save<Value: Encodable>(_ value: Value, to file: InterviewStorage.File) -> String? {
-        guard let storage else { return "无法打开本机存储。" }
+        guard let storage else { return L("无法打开本机存储。", "Could not open local storage.") }
         guard !unreadableFiles.contains(file) else {
-            return "本机记录读取失败，当前修改还未保存。"
+            return L("本机记录读取失败，当前修改还未保存。", "Local file unreadable; changes were not saved.")
         }
         do {
             try storage.save(value, to: file)
             return nil
         } catch {
-            return "无法保存本机记录，请检查设备存储空间后重试。"
+            return L("无法保存本机记录，请检查设备存储空间后重试。", "Could not save locally. Please check device storage.")
         }
     }
 
@@ -196,8 +196,8 @@ struct InterviewResultView: View {
                 switch archivedResult.map(InterviewGeneration.State.succeeded) ?? generation.state {
                 case .running(let step):
                     VStack(alignment: .leading, spacing: 8) {
-                        ProgressView("正在生成 · \(step)")
-                        Text("可以切换到 App 内其他页面，稍后在「AI 教练」查看结果。")
+                        ProgressView(L("正在生成 · \(step)", "Generating · \(step)"))
+                        Text(L("可以切换到 App 内其他页面，稍后在「AI 教练」查看结果。", "You can switch tabs and check results later in AI Coach."))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -212,12 +212,12 @@ struct InterviewResultView: View {
                         .foregroundStyle(.red)
                         .studyCard()
                     if ai.isReady {
-                        Button("重试当前步骤") { generation.resume(work, using: ai) }
+                        Button(L("重试当前步骤", "Retry Step")) { generation.resume(work, using: ai) }
                             .buttonStyle(ActionButton())
                     }
-                    NavigationLink("AI 模型设置") { ModelSetupView() }
+                    NavigationLink(L("AI 模型设置", "AI Model Settings")) { ModelSetupView() }
                 case nil:
-                    ContentUnavailableView("暂无模拟面试", systemImage: "doc.text")
+                    ContentUnavailableView(L("暂无模拟面试", "No Mock Interviews Yet"), systemImage: "doc.text")
                 }
             }
             .padding()
@@ -226,30 +226,30 @@ struct InterviewResultView: View {
         .navigationTitle(CoachMarkdown.inline(archivedResult?.displayTitle ?? generation.activeTitle))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button(L("关闭", "Close")) { dismiss() } }
         }
     }
 
     private func interviewOverview(_ result: InterviewPractice) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("岗位判断").font(.headline)
+                Text(L("岗位判断", "Role Assessment")).font(.headline)
                 CoachMarkdown(result.roleAnalysis)
             }
             .studyCard()
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("考察方向").font(.headline)
+                Text(L("考察方向", "Key Focus Areas")).font(.headline)
                 ForEach(result.directions.indices, id: \.self) { index in
                     let direction = result.directions[index]
                     VStack(alignment: .leading, spacing: 5) {
-                        CoachMarkdown.inline("\(direction.priority)优先级 · \(direction.name)").font(.subheadline.bold())
+                        CoachMarkdown.inline(L("\(direction.priority)优先级 · \(direction.name)", "\(direction.priority) Priority · \(direction.name)")).font(.subheadline.bold())
                         CoachMarkdown(direction.evidence)
                         CoachMarkdown(direction.resumeFit).foregroundStyle(.secondary)
                     }
                 }
                 Divider()
-                Text("复习顺序").font(.subheadline.bold())
+                Text(L("复习顺序", "Recommended Order")).font(.subheadline.bold())
                 CoachMarkdown(result.preparationOrder).foregroundStyle(.secondary)
             }
             .studyCard()
@@ -261,7 +261,7 @@ struct InterviewResultView: View {
                              interview: nil, simulation: question)
                 }))
             } label: {
-                Text("开始答题 · \(result.questions.count) 题")
+                Text(L("开始答题 · \(result.questions.count) 题", "Start Practice · \(result.questions.count) Qs"))
             }
             .buttonStyle(ActionButton())
         }

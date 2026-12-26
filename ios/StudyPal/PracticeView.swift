@@ -19,7 +19,7 @@ struct PracticeView: View {
         NavigationStack {
             List {
                 if let status = study.activeQuizGeneration {
-                    Section("生成进度") {
+                    Section(L("生成进度", "Generation Status")) {
                         switch status {
                         case .running(let title, let detail):
                             HStack(spacing: 12) {
@@ -49,7 +49,7 @@ struct PracticeView: View {
                                 }
                                 Text(detail).font(.caption).foregroundStyle(.secondary)
                                 if let latest = study.latestGeneratedQuizChapter {
-                                    Button("立刻开始练习（\(latest.questions.count) 题）") {
+                                    Button(L("立刻开始练习（\(latest.questions.count) 题）", "Start Now (\(latest.questions.count) Qs)")) {
                                         round = PracticeRound(title: latest.title, questions: latest.questions)
                                         study.dismissQuizGenerationStatus()
                                     }
@@ -75,7 +75,7 @@ struct PracticeView: View {
                                     .buttonStyle(.plain)
                                 }
                                 Text(message).font(.caption).foregroundStyle(.secondary)
-                                Button("重新生成") {
+                                Button(L("重新生成", "Regenerate")) {
                                     study.dismissQuizGenerationStatus()
                                     showTopicQuizGenerator = true
                                 }
@@ -164,21 +164,21 @@ struct PracticeView: View {
                 }
 
                 if !study.interviewQuestions.isEmpty {
-                    Section(study.activePack.isBuiltInTrial ? "面试题库（试用包内置）" : "扩展题库") {
+                    Section(study.activePack.isBuiltInTrial ? L("面试题库（试用包内置）", "Interview Bank (Starter)") : L("扩展题库", "Extended Bank")) {
                         NavigationLink {
                             NowcoderView()
                         } label: {
                             LabeledContent {
-                                Text("\(study.availableInterviewQuestions.count.formatted()) 条")
+                                Text(L("\(study.availableInterviewQuestions.count.formatted()) 条", "\(study.availableInterviewQuestions.count.formatted())"))
                             } label: {
-                                Label(study.activePack.isBuiltInTrial ? "牛客面经" : "全部扩展题", systemImage: "text.book.closed")
+                                Label(study.activePack.isBuiltInTrial ? L("牛客面经", "Interview Questions") : L("全部扩展题", "All Extended Questions"), systemImage: "text.book.closed")
                             }
                         }
                         Button {
                             let questions = interviewCandidates.shuffled().prefix(5)
-                            round = PracticeRound(title: "扩展随机练习", questions: Array(questions))
+                            round = PracticeRound(title: L("扩展随机练习", "Extended Random Drill"), questions: Array(questions))
                         } label: {
-                            Label("随机抽取 · 5 题", systemImage: "shuffle")
+                            Label(L("随机抽取 · 5 题", "Random 5 Questions"), systemImage: "shuffle")
                         }
                         .disabled(interviewCandidates.isEmpty)
                     }
@@ -189,12 +189,12 @@ struct PracticeView: View {
                         Button {
                             showTopicQuizGenerator = true
                         } label: {
-                            Label("让 AI 为「\(study.activePack.title)」生成第一组练习", systemImage: "sparkles")
+                            Label(L("让 AI 为「\(study.activePack.title)」生成第一组练习", "Generate First Quiz for \"\(study.activePack.title)\""), systemImage: "sparkles")
                         }
                         Button {
                             showDocGenerator = true
                         } label: {
-                            Label("或导入个人资料生成自测题", systemImage: "doc.badge.plus")
+                            Label(L("或导入个人资料生成自测题", "Or Import Documents to Generate Quizzes"), systemImage: "doc.badge.plus")
                         }
                     } else {
                         ForEach(study.chapters) { chapter in
@@ -202,7 +202,7 @@ struct PracticeView: View {
                                 round = PracticeRound(title: chapter.title, questions: chapter.questions.shuffled())
                             } label: {
                                 LabeledContent {
-                                    Text("\(chapter.questions.count) 题")
+                                    Text(L("\(chapter.questions.count) 题", "\(chapter.questions.count) Qs"))
                                 } label: {
                                     Label { CoachMarkdown.inline(chapter.title) } icon: { Image(systemName: chapter.icon) }
                                         .foregroundStyle(.primary)
@@ -213,7 +213,7 @@ struct PracticeView: View {
                         Button {
                             showDocGenerator = true
                         } label: {
-                            Label("导入个人资料补充练习（可选）", systemImage: "doc.badge.plus")
+                            Label(L("导入个人资料补充练习（可选）", "Import Documents for More Quizzes (Optional)"), systemImage: "doc.badge.plus")
                         }
                     }
                 }
@@ -282,20 +282,20 @@ struct PracticeRoundView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         IconTile(symbol: "checkmark.seal")
-                        Text("本轮完成").font(.title2.bold())
-                        Text("已掌握 \(roundMarks.values.filter { $0 }.count) 题")
-                        Text("待复习 \(roundMarks.values.filter { !$0 }.count) 题")
+                        Text(L("本轮完成", "Round Complete")).font(.title2.bold())
+                        Text(L("已掌握 \(roundMarks.values.filter { $0 }.count) 题", "Mastered: \(roundMarks.values.filter { $0 }.count)"))
+                        Text(L("待复习 \(roundMarks.values.filter { !$0 }.count) 题", "To review: \(roundMarks.values.filter { !$0 }.count)"))
                             .foregroundStyle(.secondary)
                         let skipped = round.questions.count - roundMarks.count - deletedCount
                         if skipped > 0 {
-                            Text("跳过 \(skipped) 题").foregroundStyle(.secondary)
+                            Text(L("跳过 \(skipped) 题", "Skipped: \(skipped)")).foregroundStyle(.secondary)
                         }
                         if deletedCount > 0 {
-                            Text("已删除 \(deletedCount) 题").foregroundStyle(.secondary)
+                            Text(L("已删除 \(deletedCount) 题", "Deleted: \(deletedCount)")).foregroundStyle(.secondary)
                         }
                     }
                     .studyCard()
-                    Button(round.questions.first?.simulation == nil ? "返回题库" : "返回面试分析") {
+                    Button(round.questions.first?.simulation == nil ? L("返回题库", "Back to Practice") : L("返回面试分析", "Back to Interview Prep")) {
                         dismiss()
                     }
                     .buttonStyle(ActionButton())
@@ -311,7 +311,7 @@ struct PracticeRoundView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let question = currentQuestion, question.interview?.isStandalone != false {
                 ChatComposer(
-                    placeholder: "轻点输入或按住口述你的回答…",
+                    placeholder: L("轻点输入或按住口述你的回答…", "Type or hold mic to answer…"),
                     input: $draft,
                     busy: reviewJob != nil,
                     speech: speech,
@@ -328,13 +328,13 @@ struct PracticeRoundView: View {
         .navigationTitle(CoachMarkdown.inline(round.title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button(L("关闭", "Close")) { dismiss() } }
         }
-        .alert("删除这道题？", isPresented: $showDeleteConfirmation) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { deleteCurrentQuestion() }
+        .alert(L("删除这道题？", "Delete This Question?"), isPresented: $showDeleteConfirmation) {
+            Button(L("取消", "Cancel"), role: .cancel) {}
+            Button(L("删除", "Delete"), role: .destructive) { deleteCurrentQuestion() }
         } message: {
-            Text("删除后将跳到下一题。你可以在「我的 → 已删除牛客题」恢复。")
+            Text(L("删除后将跳到下一题。你可以在「我的 → 已删除牛客题」恢复。", "You'll move to the next question. You can restore it later in Profile."))
         }
         .onDisappear {
             speech.cancel()
@@ -347,7 +347,7 @@ struct PracticeRoundView: View {
 
     @ViewBuilder
     private func questionView(_ question: Question) -> some View {
-        Text("第 \(index + 1) 题 / 共 \(round.questions.count) 题")
+        Text(L("第 \(index + 1) 题 / 共 \(round.questions.count) 题", "Question \(index + 1) of \(round.questions.count)"))
             .font(.subheadline).foregroundStyle(.secondary)
         ProgressView(value: Double(index), total: Double(round.questions.count))
         VStack(alignment: .leading, spacing: 10) {
@@ -364,7 +364,7 @@ struct PracticeRoundView: View {
         .studyCard()
         if !submittedAnswer.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("我的作答")
+                Text(L("我的作答", "My Answer"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Text(submittedAnswer)
@@ -401,12 +401,12 @@ struct PracticeRoundView: View {
     @ViewBuilder
     private func actionButtons(for question: Question) -> some View {
         if question.interview != nil {
-            Button("删除", role: .destructive) {
+            Button(L("删除", "Delete"), role: .destructive) {
                 answerFocused = false
                 showDeleteConfirmation = true
             }
             .buttonStyle(PracticeActionStyle(.red))
-            .accessibilityLabel("删除本题")
+            .accessibilityLabel(L("删除本题", "Delete question"))
         }
         Button(referenceTitle(for: question)) {
             answerFocused = false
@@ -415,17 +415,17 @@ struct PracticeRoundView: View {
         .buttonStyle(PracticeActionStyle())
         if revealed, question.interview?.isStandalone != false {
             let mastered = question.simulation == nil ? study.isMastered(question) : roundMarks[question.id] == true
-            Button("模糊 · 3天") {
+            Button(L("模糊 · 3天", "Hard · 3d")) {
                 markQuality(question, quality: .hard)
             }
             .buttonStyle(PracticeActionStyle(.orange))
-            Button(mastered ? "已掌握 ✓" : "已掌握") {
+            Button(mastered ? L("已掌握 ✓", "Mastered ✓") : L("已掌握", "Mastered")) {
                 markQuality(question, quality: .good)
             }
             .buttonStyle(PracticeActionStyle())
             .disabled(mastered)
         }
-        Button("下一题") { advance() }
+        Button(L("下一题", "Next")) { advance() }
             .buttonStyle(PracticeActionStyle(.wechatInk))
     }
 
@@ -439,24 +439,24 @@ struct PracticeRoundView: View {
                 mark(question, mastered: false)
             }
         } label: {
-            Text(pending ? "移出待复习" : "加入待复习")
+            Text(pending ? L("移出待复习", "Remove Review") : L("加入待复习", "Mark for Review"))
         }
         .buttonStyle(PracticeActionStyle(.red))
     }
 
     private func referenceTitle(for question: Question) -> String {
-        if revealed { return "收起解析" }
-        return question.interview?.isStandalone == false ? "查看原文" : "查看解析"
+        if revealed { return L("收起解析", "Hide Answer") }
+        return question.interview?.isStandalone == false ? L("查看原文", "View Source") : L("查看解析", "Show Answer")
     }
 
     private func referenceAnswer(for question: Question) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if let simulation = question.simulation {
-                Text("题目解读").font(.headline)
+                Text(L("题目解读", "Question Breakdown")).font(.headline)
                 CoachMarkdown(simulation.interpretation)
                 Divider()
             }
-            Text(question.interview?.isStandalone == false ? "原文说明" : "参考回答")
+            Text(question.interview?.isStandalone == false ? L("原文说明", "Original Note") : L("参考回答", "Reference Answer"))
                 .font(.headline)
             if question.interview?.isStandalone == false {
                 Text(verbatim: question.answer).textSelection(.enabled)
@@ -467,9 +467,9 @@ struct PracticeRoundView: View {
                 ForEach(simulation.followUps.indices, id: \.self) { index in
                     let followUp = simulation.followUps[index]
                     Divider()
-                    Text("追问 \(index + 1)").font(.headline)
+                    Text(L("追问 \(index + 1)", "Follow-up \(index + 1)")).font(.headline)
                     CoachMarkdown(followUp.prompt)
-                    DisclosureGroup("查看追问答案") {
+                    DisclosureGroup(L("查看追问答案", "Show Follow-up Answer")) {
                         CoachMarkdown(followUp.answer)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 8)
@@ -478,12 +478,12 @@ struct PracticeRoundView: View {
             }
             if !question.followUp.isEmpty {
                 Divider()
-                Text("可能追问").font(.headline)
+                Text(L("可能追问", "Likely Follow-up")).font(.headline)
                 CoachMarkdown(question.followUp)
             }
             if let interview = question.interview {
                 Divider()
-                Text("牛客原帖").font(.headline)
+                Text(L("牛客原帖", "Original Post")).font(.headline)
                 ForEach(interview.sources) { source in
                     Link(source.title, destination: source.url)
                 }
@@ -501,7 +501,7 @@ struct PracticeRoundView: View {
             draft = ""
             startReview(question, answer: answer)
         } label: {
-            Label("AI 解析我的回答", systemImage: "sparkles")
+            Label(L("AI 解析我的回答", "Review My Answer"), systemImage: "sparkles")
         }
         .buttonStyle(PracticeActionStyle(.wechat, prominent: true))
         .disabled(answer.isEmpty || reviewJob != nil)
@@ -511,23 +511,23 @@ struct PracticeRoundView: View {
     private func reviewPanel(for question: Question) -> some View {
         if let review {
             VStack(alignment: .leading, spacing: 10) {
-                Text("AI 作答解析")
+                Text(L("AI 作答解析", "AI Answer Review"))
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 switch review {
                 case .loading:
-                    ProgressView("正在解析…")
+                    ProgressView(L("正在解析…", "Reviewing…"))
                 case .result(let reply):
                     CoachMarkdown(reply.answer)
                     followUpThread(for: question, first: reply.followUp)
                 case .failure(let message):
                     Label(message, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
-                    NavigationLink("切换或配置 AI 模型") { ModelSetupView() }
+                    NavigationLink(L("切换或配置 AI 模型", "Configure AI Model")) { ModelSetupView() }
                 case .needsConfiguration:
                     Text(ai.setupHint)
                         .foregroundStyle(.secondary)
-                    NavigationLink("AI 模型设置") { ModelSetupView() }
+                    NavigationLink(L("AI 模型设置", "AI Model Settings")) { ModelSetupView() }
                 }
             }
             .studyCard()
@@ -539,22 +539,22 @@ struct PracticeRoundView: View {
         return VStack(alignment: .leading, spacing: 12) {
             ForEach(followUps.indices, id: \.self) { index in
                 Divider()
-                Text("追问 \(index + 1)").font(.headline)
+                Text(L("追问 \(index + 1)", "Follow-up \(index + 1)")).font(.headline)
                 CoachMarkdown(followUps[index].question)
-                Text("参考答案").font(.subheadline.weight(.semibold))
+                Text(L("参考答案", "Reference Answer")).font(.subheadline.weight(.semibold))
                 CoachMarkdown(followUps[index].reply.answer)
             }
 
             Divider()
-            Text("追问 \(followUps.count + 1)").font(.headline)
+            Text(L("追问 \(followUps.count + 1)", "Follow-up \(followUps.count + 1)")).font(.headline)
             CoachMarkdown(next)
             if let followUpError {
                 Label(followUpError, systemImage: "exclamationmark.circle").foregroundStyle(.red)
             }
             if reviewJob != nil {
-                ProgressView("正在生成追问答案…")
+                ProgressView(L("正在生成追问答案…", "Generating follow-up answer…"))
             } else {
-                Button(followUpError == nil ? "查看答案" : "重试生成答案") {
+                Button(followUpError == nil ? L("查看答案", "Show Answer") : L("重试生成答案", "Retry")) {
                     answerFollowUp(next, for: question)
                 }
                 .buttonStyle(.bordered)

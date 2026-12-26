@@ -173,7 +173,7 @@ struct LearnView: View {
                 .foregroundStyle(Color.wechatInk)
             Text(L(
                 "当前为内置「Agent 求职与面试」试用学习包。点击右上角可新建任意学科空间并由 AI 自动定制课程。",
-                "You are viewing the built-in Chinese Agent Interview sample pack. Tap top-right to create your own study space in English and auto-generate lessons."
+                "You are viewing the built-in starter space. Tap top-right to create a study space for any subject and auto-generate lessons."
             ))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -240,13 +240,13 @@ struct LearnView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 12) {
-                    Button("重新生成") {
+                    Button(L("重新生成", "Regenerate")) {
                         study.dismissCourseGenerationStatus()
                         showCourseGenerator = true
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.wechat)
-                    NavigationLink("AI 模型设置") { ModelSetupView() }
+                    NavigationLink(L("AI 模型设置", "AI Model Settings")) { ModelSetupView() }
                         .font(.subheadline)
                 }
             }
@@ -303,7 +303,10 @@ struct LearnView: View {
                         IconTile(symbol: "doc.text")
                         VStack(alignment: .leading, spacing: 3) {
                             Text(doc.title).font(.headline).lineLimit(1)
-                            Text("\(doc.content.count.formatted()) 字 · \(doc.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                            Text(L(
+                                "\(doc.content.count.formatted()) 字 · \(doc.createdAt.formatted(date: .abbreviated, time: .shortened))",
+                                "\(doc.content.count.formatted()) chars · \(doc.createdAt.formatted(date: .abbreviated, time: .shortened))"
+                            ))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -357,7 +360,7 @@ struct LearnView: View {
                 Label(study.activePack.title, systemImage: study.activePack.icon)
                     .font(.headline)
                 if study.activePack.isBuiltInTrial {
-                    Text("试用")
+                    Text(L("试用", "Starter"))
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -405,7 +408,7 @@ struct LearnView: View {
                 .accessibilityHidden(true)
         }
         .studyCard()
-        .accessibilityValue(done ? "已完成" : "待学习")
+        .accessibilityValue(done ? L("已完成", "Completed") : L("待学习", "Not started"))
     }
 }
 
@@ -418,7 +421,7 @@ private struct CourseContents: View {
             Section {
                 CoachMarkdown(chapter.summary)
             }
-            Section("本章目录") {
+            Section(L("本章目录", "Lesson Outline")) {
                 ForEach(chapter.sections.indices, id: \.self) { index in
                     NavigationLink(value: LearnPage.article(chapter.id, index)) {
                         VStack(alignment: .leading, spacing: 5) {
@@ -431,11 +434,16 @@ private struct CourseContents: View {
                     }
                 }
                 NavigationLink(value: LearnPage.article(chapter.id, chapter.practiceIndex)) {
-                    Label(study.activePack.isBuiltInTrial ? "章末实践与牛客练习" : "课后实践与配套练习", systemImage: "hammer")
+                    Label(
+                        study.activePack.isBuiltInTrial && AppLanguageManager.currentResolved == .zhHans
+                            ? "章末实践与牛客练习"
+                            : L("课后实践与配套练习", "Hands-on Exercise & Quiz"),
+                        systemImage: "hammer"
+                    )
                 }
             }
             if let reference = chapter.reference {
-                Section("参考资料") {
+                Section(L("参考资料", "Reference")) {
                     Link(reference.title, destination: reference.url)
                 }
             }
@@ -460,10 +468,12 @@ private struct CourseArticle: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(section == nil ? "章末实践" : "第 \(index + 1) 节 · 共 \(chapter.sections.count) 节")
+                    Text(section == nil
+                         ? L("章末实践", "End-of-Lesson Practice")
+                         : L("第 \(index + 1) 节 · 共 \(chapter.sections.count) 节", "Section \(index + 1) of \(chapter.sections.count)"))
                         .font(.subheadline)
                         .foregroundStyle(Color.wechatInk)
-                    CoachMarkdown.inline(section?.title ?? "把本章知识用起来")
+                    CoachMarkdown.inline(section?.title ?? L("把本章知识用起来", "Put What You Learned to Work"))
                         .font(.largeTitle.bold())
                         .accessibilityAddTraits(.isHeader)
                 }
@@ -480,7 +490,7 @@ private struct CourseArticle: View {
                     }
                     if let code = section.code {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("实现示例").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                            Text(L("实现示例", "Code Example")).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                             ScrollView(.horizontal) {
                                 Text(code)
                                     .font(.system(.footnote, design: .monospaced))
@@ -495,8 +505,8 @@ private struct CourseArticle: View {
                         articleBlock(study.activePack.mode.takeawaySectionTitle, text: takeaway)
                     }
                 } else {
-                    articleBlock("动手实践", text: chapter.exercise)
-                    articleBlock("验收标准", text: chapter.criteria)
+                    articleBlock(L("动手实践", "Hands-on Exercise"), text: chapter.exercise)
+                    articleBlock(L("验收标准", "Success Criteria"), text: chapter.criteria)
                     relatedQuestions
                 }
 
@@ -532,9 +542,13 @@ private struct CourseArticle: View {
 
     private var footerTitle: String {
         if index == chapter.practiceIndex {
-            return study.progress.lessons.contains(chapter.progressID) ? "返回目录" : "完成本章"
+            return study.progress.lessons.contains(chapter.progressID)
+                ? L("返回目录", "Back to Outline")
+                : L("完成本章", "Complete Lesson")
         }
-        return index + 1 == chapter.practiceIndex ? "章末实践 →" : "下一节 →"
+        return index + 1 == chapter.practiceIndex
+            ? L("章末实践 →", "Practice Exercise →")
+            : L("下一节 →", "Next Section →")
     }
 
     @ViewBuilder
@@ -543,18 +557,18 @@ private struct CourseArticle: View {
         let questions = study.courseQuestions(for: chapter)
         if let matchedChapter, !matchedChapter.questions.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text("本课配套练习").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                Button("开始本课练习（\(matchedChapter.questions.count) 题）") {
+                Text(L("本课配套练习", "Lesson Quiz")).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Button(L("开始本课练习（\(matchedChapter.questions.count) 题）", "Start Quiz (\(matchedChapter.questions.count) Qs)")) {
                     round = PracticeRound(title: chapter.title, questions: matchedChapter.questions)
                 }
                 .buttonStyle(ActionButton())
             }
         } else if !questions.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                Text("牛客对应题").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text(L("牛客对应题", "Related Interview Questions")).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 ForEach(questions) { question in
                     Button {
-                        round = PracticeRound(title: "牛客面经", questions: [question])
+                        round = PracticeRound(title: L("牛客面经", "Interview Bank"), questions: [question])
                     } label: {
                         Label(question.prompt, systemImage: "arrow.up.right")
                             .frame(maxWidth: .infinity, alignment: .leading)

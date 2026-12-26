@@ -46,7 +46,7 @@ struct CoachView: View {
                 }
 
                 if let status = study.activeCourseGeneration, status.isRunning {
-                    Section("后台任务") {
+                    Section(L("后台任务", "Background Tasks")) {
                         if case .running(let title, let detail) = status {
                             HStack(spacing: 12) {
                                 ProgressView()
@@ -59,7 +59,7 @@ struct CoachView: View {
                         }
                     }
                 } else if let status = study.activeQuizGeneration, status.isRunning {
-                    Section("后台任务") {
+                    Section(L("后台任务", "Background Tasks")) {
                         if case .running(let title, let detail) = status {
                             HStack(spacing: 12) {
                                 ProgressView()
@@ -138,11 +138,11 @@ struct CoachView: View {
                 }
 
                 if study.activePack.mode == .interview {
-                    Section("求职面试专项") {
+                    Section(L("求职面试专项", "Interview Prep")) {
                         NavigationLink {
                             CoachInputView(mode: .interview)
                         } label: {
-                            Label("根据简历出面试题", systemImage: "person.text.rectangle")
+                            Label(L("根据简历出面试题", "Generate Questions from Resume"), systemImage: "person.text.rectangle")
                         }
                         if let state = generation.state {
                             switch state {
@@ -158,7 +158,7 @@ struct CoachView: View {
                         }
                     }
                     if !generation.history.isEmpty || generation.historySaveError != nil {
-                        Section("模拟面试记录（仅当前账号可见）") {
+                        Section(L("模拟面试记录（仅当前账号可见）", "Mock Interview History (This Account)")) {
                             ForEach(generation.history) { record in
                                 Button {
                                     archivedInterview = record
@@ -257,7 +257,7 @@ private struct CoachChatThread: View {
                         } else {
                             HStack(spacing: 8) {
                                 ProgressView()
-                                Text("AI 教练思考中…")
+                                Text(L("AI 教练思考中…", "AI Coach is thinking…"))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
@@ -293,7 +293,7 @@ private struct CoachChatThread: View {
                             Label(errorMessage, systemImage: "exclamationmark.circle")
                                 .font(.footnote)
                                 .foregroundStyle(.red)
-                            NavigationLink("切换或配置 AI 模型") { ModelSetupView() }
+                            NavigationLink(L("切换或配置 AI 模型", "Configure AI Model")) { ModelSetupView() }
                                 .font(.footnote)
                         }
                         .studyCard()
@@ -322,7 +322,7 @@ private struct CoachChatThread: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ChatComposer(
-                placeholder: "向「\(study.activePack.title)」教练提问或直接开始对话…",
+                placeholder: L("向「\(study.activePack.title)」教练提问或直接开始对话…", "Ask your \"\(study.activePack.title)\" coach anything…"),
                 input: $draft,
                 busy: isSending,
                 speech: speech,
@@ -336,15 +336,18 @@ private struct CoachChatThread: View {
         .toolbar {
             if !messages.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("清空") { confirmClear = true }
+                    Button(L("清空", "Clear")) { confirmClear = true }
                 }
             }
         }
-        .alert("清空当前对话？", isPresented: $confirmClear) {
-            Button("取消", role: .cancel) {}
-            Button("清空", role: .destructive) { chat.clear() }
+        .alert(L("清空当前对话？", "Clear Conversation?"), isPresented: $confirmClear) {
+            Button(L("取消", "Cancel"), role: .cancel) {}
+            Button(L("清空", "Clear"), role: .destructive) { chat.clear() }
         } message: {
-            Text("将删除本机「\(study.activePack.title)」的陪练聊天记录，其他学习空间不受影响。")
+            Text(L(
+                "将删除本机「\(study.activePack.title)」的陪练聊天记录，其他学习空间不受影响。",
+                "This clears local chat history for \"\(study.activePack.title)\". Other study spaces are not affected."
+            ))
         }
         .onDisappear { speech.cancel() }
         .onChange(of: scenePhase) { _, phase in
@@ -355,14 +358,14 @@ private struct CoachChatThread: View {
     private var emptyWelcome: some View {
         VStack(alignment: .leading, spacing: 14) {
             IconTile(symbol: study.activePack.icon)
-            Text("欢迎来到「\(study.activePack.title)」陪练室")
+            Text(L("欢迎来到「\(study.activePack.title)」陪练室", "Welcome to \"\(study.activePack.title)\" Coach"))
                 .font(.headline)
             Text(study.activePack.mode.chatSubtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("试试这样开始：")
+                Text(L("试试这样开始：", "Try starting with:"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ForEach(study.activePack.mode.chatStarters, id: \.self) { starter in
@@ -387,7 +390,7 @@ private struct CoachChatThread: View {
                 }
             }
 
-            Text("对话按学习空间保存在本机，可在右上角清空。")
+            Text(L("对话按学习空间保存在本机，可在右上角清空。", "Chat history is saved locally per space and can be cleared anytime."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(ai.privacyNotice)
@@ -459,7 +462,10 @@ private struct CoachChatThread: View {
                             difficulty: .intermediate,
                             using: model
                         )
-                        executed.append("已触发后台生成 \(count) 道专项练习（前往「练习」页查看）")
+                        executed.append(L(
+                            "已触发后台生成 \(count) 道专项练习（前往「练习」页查看）",
+                            "Started generating \(count) quiz questions in the background (see Practice)."
+                        ))
 
                     case "add_lesson":
                         let topic = action.topic?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -474,20 +480,26 @@ private struct CoachChatThread: View {
                             extraNote: topic,
                             using: model
                         )
-                        executed.append("已触发后台新增 1 节课程（前往「学习」页查看）")
+                        executed.append(L(
+                            "已触发后台新增 1 节课程（前往「学习」页查看）",
+                            "Started adding 1 new lesson in the background (see Learn)."
+                        ))
 
                     case "save_memory":
                         if let content = action.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
                             let kind = action.kind.flatMap(LearnerMemoryItem.Kind.init(rawValue:)) ?? .weakness
                             activeStudy.addMemory(kind: kind, content: content, packID: pack.id)
-                            executed.append("已记住[\(kind.label)]：\(content)")
+                            executed.append(L(
+                                "已记住[\(kind.label)]：\(content)",
+                                "Saved [\(kind.label)]: \(content)"
+                            ))
                         }
 
                     default:
                         break
                     }
                 }
-                return executed.isEmpty ? nil : executed.joined(separator: "；")
+                return executed.isEmpty ? nil : executed.joined(separator: L("；", "; "))
             }
         )
         if accepted {
@@ -529,7 +541,7 @@ private struct CoachInputView: View {
             importJob = nil
             speech.cancel()
         }
-        .navigationTitle(interview ? "简历出题" : "知识点讲解")
+        .navigationTitle(interview ? L("简历出题", "Resume Questions") : L("知识点讲解", "Concept Explainer"))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $request) { request in
             NavigationStack { CoachResultView(request: request) }
@@ -540,9 +552,12 @@ private struct CoachInputView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 IconTile(symbol: "lightbulb")
-                Text("想学什么知识点？")
+                Text(L("想学什么知识点？", "What concept would you like to learn?"))
                     .font(.headline)
-                Text("针对「\(study.activePack.title)」输入或按住说出任意概念，AI 将给出直观定义、贴近实际的例子、常见误区及随堂小练习。")
+                Text(L(
+                    "针对「\(study.activePack.title)」输入或按住说出任意概念，AI 将给出直观定义、贴近实际的例子、常见误区及随堂小练习。",
+                    "Type or speak any concept for \"\(study.activePack.title)\". AI will give a clear definition, practical examples, common pitfalls, and a quick check."
+                ))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if let inputError {
@@ -560,7 +575,7 @@ private struct CoachInputView: View {
         .dismissKeyboardOnTap()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ChatComposer(
-                placeholder: "输入或说出想学的知识点…",
+                placeholder: L("输入或说出想学的知识点…", "Type or speak a concept…"),
                 input: $input,
                 speech: speech,
                 backgroundColor: .chatBg
@@ -569,7 +584,7 @@ private struct CoachInputView: View {
                 guard !clean.isEmpty else { return }
                 let next = CoachRequest.explain(topic: clean, subject: study.activePack.title, mode: study.activePack.mode)
                 guard next.input.count <= LocalModel.maxInputCharacters else {
-                    inputError = "内容超过 18,000 字符，请精简后再继续。"
+                    inputError = L("内容超过 18,000 字符，请精简后再继续。", "Input exceeds 18,000 characters. Please shorten it first.")
                     return
                 }
                 inputError = nil
@@ -583,28 +598,34 @@ private struct CoachInputView: View {
     private var interviewForm: some View {
         Form {
             Section {
-                TextField("岗位名称（可选）", text: $generation.draft.role)
+                TextField(L("岗位名称（可选）", "Target role (optional)"), text: $generation.draft.role)
                 documentButton(.job, filename: generation.draft.jobFilename)
-                TextField("粘贴岗位职责、任职要求或业务背景", text: $generation.draft.jobDescription, axis: .vertical)
+                TextField(L("粘贴岗位职责、任职要求或业务背景", "Paste job responsibilities, requirements, or context"), text: $generation.draft.jobDescription, axis: .vertical)
                     .lineLimit(4...10)
                     .disabled(importJob != nil)
             } header: {
-                Text("目标岗位")
+                Text(L("目标岗位", "Target Role"))
             } footer: {
-                Text("岗位描述可选。提供具体职责和要求，AI 可以据此判断可能的面试重点。")
+                Text(L(
+                    "岗位描述可选。提供具体职责和要求，AI 可以据此判断可能的面试重点。",
+                    "Optional. Providing a job description helps AI focus on likely interview topics."
+                ))
             }
             Section {
                 documentButton(.resume, filename: generation.draft.resumeFilename)
-                TextField("粘贴项目经历和技能", text: $generation.draft.resume, axis: .vertical)
+                TextField(L("粘贴项目经历和技能", "Paste project experience and skills"), text: $generation.draft.resume, axis: .vertical)
                     .lineLimit(8...15)
                     .disabled(importJob != nil)
             } header: {
-                Text("简历正文")
+                Text(L("简历正文", "Resume"))
             } footer: {
-                Text("支持 PDF、DOCX 和 TXT。导入会替换对应正文，可编辑后再提交。")
+                Text(L(
+                    "支持 PDF、DOCX 和 TXT。导入会替换对应正文，可编辑后再提交。",
+                    "Supports PDF, DOCX, and TXT. Importing replaces the field text and can be edited before submitting."
+                ))
             }
             Section {
-                Button("生成面试题") {
+                Button(L("生成面试题", "Generate Interview Questions")) {
                     let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     let target = generation.draft.role.trimmingCharacters(in: .whitespacesAndNewlines)
                     let next: CoachRequest = .interview(
@@ -613,7 +634,10 @@ private struct CoachInputView: View {
                         jobDescription: generation.draft.jobDescription.trimmingCharacters(in: .whitespacesAndNewlines)
                     )
                     guard next.input.count <= LocalModel.maxInputCharacters else {
-                        inputError = "岗位描述与简历合计超过 18,000 字符，请精简后再继续。"
+                        inputError = L(
+                            "岗位描述与简历合计超过 18,000 字符，请精简后再继续。",
+                            "Job description and resume combined exceed 18,000 characters. Please shorten them."
+                        )
                         return
                     }
                     inputError = nil
@@ -626,10 +650,10 @@ private struct CoachInputView: View {
                 }
                 .disabled(importJob != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || generation.isRunning)
                 if generation.isRunning {
-                    Button("返回 AI 教练查看进度") { dismiss() }
+                    Button(L("返回 AI 教练查看进度", "Back to AI Coach for Progress")) { dismiss() }
                 }
                 if !ai.isReady {
-                    NavigationLink("AI 模型设置") { ModelSetupView() }
+                    NavigationLink(L("AI 模型设置", "AI Model Settings")) { ModelSetupView() }
                 }
                 if let inputError {
                     Text(inputError).font(.footnote).foregroundStyle(.red)
@@ -649,13 +673,18 @@ private struct CoachInputView: View {
                 importTarget = target
                 showImporter = true
             } label: {
-                Label(target == .job ? "导入岗位描述" : "导入简历文档", systemImage: "doc.badge.plus")
+                Label(
+                    target == .job
+                        ? L("导入岗位描述", "Import Job Description")
+                        : L("导入简历文档", "Import Resume"),
+                    systemImage: "doc.badge.plus"
+                )
             }
             .disabled(importJob != nil)
             if importJob != nil, importTarget == target {
-                ProgressView("正在提取文字…")
+                ProgressView(L("正在提取文字…", "Extracting text…"))
             } else if let filename {
-                LabeledContent("已导入", value: filename)
+                LabeledContent(L("已导入", "Imported"), value: filename)
             }
         }
     }
@@ -706,21 +735,21 @@ struct CoachResultView: View {
                 if let output, !output.isEmpty {
                     CoachMarkdown(output).studyCard()
                     if job != nil {
-                        ProgressView("正在持续生成…")
+                        ProgressView(L("正在持续生成…", "Generating…"))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
-                        ShareLink(item: output) { Label("分享结果", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: output) { Label(L("分享结果", "Share"), systemImage: "square.and.arrow.up") }
                     }
                 } else if job != nil {
-                    ProgressView("正在生成…").studyCard()
+                    ProgressView(L("正在生成…", "Generating…")).studyCard()
                 } else if ai.isReady {
                     if let error {
                         Label(error, systemImage: "exclamationmark.circle")
                             .foregroundStyle(.red)
                             .studyCard()
                     }
-                    Button(error == nil ? ai.generateButtonLabel : "重试") { generate() }
+                    Button(error == nil ? ai.generateButtonLabel : L("重试", "Retry")) { generate() }
                         .buttonStyle(ActionButton())
                     Text(ai.privacyNotice)
                         .font(.footnote)
@@ -731,7 +760,7 @@ struct CoachResultView: View {
                         Text(ai.setupHint)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        NavigationLink("前往 AI 模型设置") { ModelSetupView() }
+                        NavigationLink(L("前往 AI 模型设置", "Open AI Model Settings")) { ModelSetupView() }
                     }
                     .studyCard()
                 }
@@ -742,7 +771,7 @@ struct CoachResultView: View {
         .navigationTitle(request.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button(L("关闭", "Close")) { dismiss() } }
         }
         .onDisappear { job?.cancel() }
     }
@@ -775,14 +804,14 @@ struct ModelSetupView: View {
     var body: some View {
         Form {
             Section {
-                Picker("AI 引擎模式", selection: $ai.mode) {
+                Picker(L("AI 引擎模式", "AI Engine Mode"), selection: $ai.mode) {
                     ForEach(AIProviderMode.allCases) { mode in
                         Text(mode.shortLabel).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
             } header: {
-                Text("选择 AI 模型来源")
+                Text(L("选择 AI 模型来源", "Choose AI Engine"))
             } footer: {
                 Text(ai.privacyNotice)
             }
@@ -813,12 +842,20 @@ struct ModelSetupView: View {
     @ViewBuilder
     private var autoRoutingSection: some View {
         Section {
-            LabeledContent("当前自动选择", value: ai.resolvedAutoMode.title)
-            LabeledContent("云端回退保障", value: ai.model != nil ? "已安装端侧离线模型" : "未安装端侧模型")
+            LabeledContent(L("当前自动选择", "Active Route"), value: ai.resolvedAutoMode.title)
+            LabeledContent(
+                L("云端回退保障", "Offline Fallback"),
+                value: ai.model != nil
+                    ? L("已安装端侧离线模型", "On-device model installed")
+                    : L("未安装端侧模型", "Not installed")
+            )
         } header: {
-            Text("端云智能路由")
+            Text(L("端云智能路由", "Smart Cloud/Local Routing"))
         } footer: {
-            Text("智能路由策略：若已配置自定义模型则优先使用；否则优先使用官方试用模型；当断网、额度用完或网络波动时，如本机已安装端侧模型将自动无缝回退离线推理。")
+            Text(L(
+                "智能路由策略：若已配置自定义模型则优先使用；否则优先使用官方试用模型；当断网、额度用完或网络波动时，如本机已安装端侧模型将自动无缝回退离线推理。",
+                "Uses your custom API if configured, otherwise Official AI. Automatically falls back to the on-device model when offline or out of quota."
+            ))
         }
     }
 
@@ -826,23 +863,32 @@ struct ModelSetupView: View {
     private var officialSection: some View {
         Section {
             if let status = ai.officialStatus {
-                LabeledContent("服务状态", value: status.available ? "可用" : "暂未开启")
-                LabeledContent("当前模型", value: status.modelName)
+                LabeledContent(L("服务状态", "Status"), value: status.available ? L("可用", "Available") : L("暂未开启", "Unavailable"))
+                LabeledContent(L("当前模型", "Model"), value: status.modelName)
                 if status.isUnlimited {
-                    LabeledContent("今日额度", value: "无限制（管理员 · 已用 \(status.usedToday) 次）")
+                    LabeledContent(
+                        L("今日额度", "Daily Quota"),
+                        value: L("无限制（管理员 · 已用 \(status.usedToday) 次）", "Unlimited (Admin · \(status.usedToday) used)")
+                    )
                 } else {
-                    LabeledContent("今日剩余额度", value: "\(status.remainingToday ?? 0) / \(status.dailyLimit) 次")
+                    LabeledContent(
+                        L("今日剩余额度", "Remaining Today"),
+                        value: L("\(status.remainingToday ?? 0) / \(status.dailyLimit) 次", "\(status.remainingToday ?? 0) / \(status.dailyLimit)")
+                    )
                 }
                 if status.isGuest {
-                    Text("访客账号每日可免费试用 \(status.dailyLimit) 次；在「我的 -> 账号」升级正式账号后可享每日 30 次免费额度。")
+                    Text(L(
+                        "访客账号每日可免费试用 \(status.dailyLimit) 次；在「我的 -> 账号」升级正式账号后可享每日 30 次免费额度。",
+                        "Guests get \(status.dailyLimit) free requests/day. Upgrade to a full account in Profile -> Account for 30 free requests/day."
+                    ))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             } else if ai.isRefreshingOfficial {
-                ProgressView("正在查询官方模型状态…")
+                ProgressView(L("正在查询官方模型状态…", "Checking Official AI status…"))
             } else {
-                LabeledContent("当前模型", value: "学伴官方模型（试用）")
-                Text("每日零点（北京时间）自动重置免费额度。")
+                LabeledContent(L("当前模型", "Model"), value: L("学伴官方模型（试用）", "StudyPal Official AI (Trial)"))
+                Text(L("每日零点（北京时间）自动重置免费额度。", "Free daily quota resets automatically every midnight (UTC+8)."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -856,13 +902,16 @@ struct ModelSetupView: View {
             Button {
                 Task { await ai.refreshOfficialStatus() }
             } label: {
-                Label("刷新额度与状态", systemImage: "arrow.clockwise")
+                Label(L("刷新额度与状态", "Refresh Status & Quota"), systemImage: "arrow.clockwise")
             }
             .disabled(ai.isRefreshingOfficial || !auth.isAuthenticated)
         } header: {
-            Text("官方试用模型")
+            Text(L("官方试用模型", "Official Cloud Trial"))
         } footer: {
-            Text("由学伴后端代理转发，零配置即可体验高质量云端模型。服务端仅统计每日调用次数，不落盘保存你的简历、作答或聊天内容。")
+            Text(L(
+                "由学伴后端代理转发，零配置即可体验高质量云端模型。服务端仅统计每日调用次数，不落盘保存你的简历、作答或聊天内容。",
+                "Zero-setup cloud model proxied by StudyPal. The server only tracks daily usage count and never stores your resumes, answers, or chats."
+            ))
         }
     }
 
@@ -881,18 +930,18 @@ struct ModelSetupView: View {
                 }
                 .padding(.vertical, 2)
             }
-            TextField("接口地址（Base URL，例如 https://api.deepseek.com/v1）", text: $ai.customBaseURL)
+            TextField(L("接口地址（Base URL，例如 https://api.deepseek.com/v1）", "Base URL (e.g., https://api.openai.com/v1)"), text: $ai.customBaseURL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
-            TextField("模型名称（例如 deepseek-chat / qwen-plus）", text: $ai.customModel)
+            TextField(L("模型名称（例如 deepseek-chat / qwen-plus）", "Model name (e.g., gpt-4o-mini / deepseek-chat)"), text: $ai.customModel)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            SecureField("API Key（本地模型如 Ollama 可留空）", text: $ai.customAPIKey)
+            SecureField(L("API Key（本地模型如 Ollama 可留空）", "API Key (leave blank for local Ollama)"), text: $ai.customAPIKey)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
 
-            Button("保存配置") {
+            Button(L("保存配置", "Save Configuration")) {
                 ai.saveCustomConfig()
                 customSavedNotice = true
             }
@@ -906,16 +955,16 @@ struct ModelSetupView: View {
                 if ai.isTestingCustom {
                     HStack(spacing: 8) {
                         ProgressView()
-                        Text("正在测试连接…")
+                        Text(L("正在测试连接…", "Testing connection…"))
                     }
                 } else {
-                    Label("测试连接", systemImage: "checkmark.shield")
+                    Label(L("测试连接", "Test Connection"), systemImage: "checkmark.shield")
                 }
             }
             .disabled(ai.isTestingCustom || !ai.isReady)
 
             if customSavedNotice {
-                Label("已保存（API Key 已加密存于本机钥匙串）", systemImage: "checkmark.circle.fill")
+                Label(L("已保存（API Key 已加密存于本机钥匙串）", "Saved (API Key stored securely in iOS Keychain)"), systemImage: "checkmark.circle.fill")
                     .font(.footnote)
                     .foregroundStyle(Color.wechatInk)
             }
@@ -930,18 +979,21 @@ struct ModelSetupView: View {
                     .foregroundStyle(.red)
             }
         } header: {
-            Text("自定义 OpenAI 兼容模型")
+            Text(L("自定义 OpenAI 兼容模型", "Custom OpenAI-Compatible API"))
         } footer: {
-            Text("支持任意 OpenAI 兼容接口（DeepSeek、通义千问、OpenAI、中转站或局域网 Ollama）。你的 API Key 仅加密保存在本机 Keychain，不会上传至学伴服务器。")
+            Text(L(
+                "支持任意 OpenAI 兼容接口（DeepSeek、通义千问、OpenAI、中转站或局域网 Ollama）。你的 API Key 仅加密保存在本机 Keychain，不会上传至学伴服务器。",
+                "Works with any OpenAI-compatible endpoint (OpenAI, DeepSeek, Qwen, OpenRouter, or local Ollama). Your API Key stays encrypted in iOS Keychain."
+            ))
         }
     }
 
     @ViewBuilder
     private var localSection: some View {
         Section {
-            LabeledContent("模型", value: ModelSetup.modelName)
+            LabeledContent(L("模型", "Model"), value: ModelSetup.modelName)
             if ai.model != nil {
-                Label("已安装，可离线运行", systemImage: "checkmark.circle")
+                Label(L("已安装，可离线运行", "Installed · Ready for offline use"), systemImage: "checkmark.circle")
             } else {
                 modelActions
             }
@@ -949,9 +1001,12 @@ struct ModelSetupView: View {
                 Text(error).foregroundStyle(.red)
             }
         } header: {
-            Text("端侧离线模型")
+            Text(L("端侧离线模型", "On-Device Offline Model"))
         } footer: {
-            Text("模型文件约 1.12 GB。安装后，AI 教练直接在这台 iPhone 上完全离线处理简历、作答和其他输入，不消耗任何云端额度。")
+            Text(L(
+                "模型文件约 1.12 GB。安装后，AI 教练直接在这台 iPhone 上完全离线处理简历、作答和其他输入，不消耗任何云端额度。",
+                "~1.12 GB download. Once installed, AI Coach runs 100% offline on your iPhone without using cloud quota."
+            ))
         }
     }
 
@@ -960,16 +1015,16 @@ struct ModelSetupView: View {
         switch ai.activity {
         case .downloading:
             if let progress = ai.progress {
-                ProgressView(value: progress) { Text("正在下载模型") }
+                ProgressView(value: progress) { Text(L("正在下载模型", "Downloading model")) }
             } else {
-                ProgressView("正在下载模型…")
+                ProgressView(L("正在下载模型…", "Downloading model…"))
             }
-            Button("取消下载") { ai.cancelDownload() }
+            Button(L("取消下载", "Cancel Download")) { ai.cancelDownload() }
         case .installing:
-            ProgressView("正在校验和安装模型…")
+            ProgressView(L("正在校验和安装模型…", "Verifying and installing model…"))
         case nil:
-            Button("下载模型（魔搭）") { ai.download() }
-            Button("从「文件」导入官方 GGUF") { showingFilePicker = true }
+            Button(L("下载模型（魔搭）", "Download Model (Hugging Face)")) { ai.download() }
+            Button(L("从「文件」导入官方 GGUF", "Import GGUF from Files")) { showingFilePicker = true }
         }
     }
 }
@@ -985,26 +1040,32 @@ struct LearnerMemoryView: View {
     var body: some View {
         List {
             Section {
-                Picker("记忆类型", selection: $newKind) {
+                Picker(L("记忆类型", "Category"), selection: $newKind) {
                     ForEach(LearnerMemoryItem.Kind.allCases) { kind in
                         Text(kind.label).tag(kind)
                     }
                 }
-                TextField("例如：希望优先练美式日常口语 / 容易混淆虚拟语气", text: $newContent)
-                Button("添加学习记忆") {
+                TextField(L("例如：希望优先练美式日常口语 / 容易混淆虚拟语气", "e.g., Focus on daily conversation / Often mix up conditionals"), text: $newContent)
+                Button(L("添加学习记忆", "Add Memory")) {
                     study.addMemory(kind: newKind, content: newContent)
                     newContent = ""
                 }
                 .disabled(newContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
-                Text("手动补充（当前空间：\(study.activePack.title)）")
+                Text(L("手动补充（当前空间：\(study.activePack.title)）", "Add Manually (Space: \(study.activePack.title))"))
             } footer: {
-                Text("AI 教练在陪练对话中也会自动沉淀你的薄弱点与偏好，并按空间隔离保存在本机 SQLite 中，供后续对话个性化参考。")
+                Text(L(
+                    "AI 教练在陪练对话中也会自动沉淀你的薄弱点与偏好，并按空间隔离保存在本机 SQLite 中，供后续对话个性化参考。",
+                    "AI Coach also automatically saves your weaknesses and preferences during chats, isolated per space in local SQLite."
+                ))
             }
 
-            Section("已记录的学习记忆（\(study.memories.count) 条）") {
+            Section(L("已记录的学习记忆（\(study.memories.count) 条）", "Saved Memories (\(study.memories.count))")) {
                 if study.memories.isEmpty {
-                    Text("暂无记忆。和 AI 教练多聊几句，或在上方手动添加你的学习偏好与薄弱点。")
+                    Text(L(
+                        "暂无记忆。和 AI 教练多聊几句，或在上方手动添加你的学习偏好与薄弱点。",
+                        "No memories yet. Chat with AI Coach or add your preferences and weak spots above."
+                    ))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
@@ -1024,7 +1085,7 @@ struct LearnerMemoryView: View {
                         }
                         .padding(.vertical, 2)
                         .swipeActions(edge: .trailing) {
-                            Button("删除", role: .destructive) {
+                            Button(L("删除", "Delete"), role: .destructive) {
                                 study.deleteMemory(item.id)
                             }
                         }
@@ -1037,15 +1098,18 @@ struct LearnerMemoryView: View {
         .toolbar {
             if !study.memories.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("清空") { confirmClear = true }
+                    Button(L("清空", "Clear")) { confirmClear = true }
                 }
             }
         }
-        .alert("清空当前空间的学习记忆？", isPresented: $confirmClear) {
-            Button("取消", role: .cancel) {}
-            Button("清空", role: .destructive) { study.clearMemories() }
+        .alert(L("清空当前空间的学习记忆？", "Clear Space Memories?"), isPresented: $confirmClear) {
+            Button(L("取消", "Cancel"), role: .cancel) {}
+            Button(L("清空", "Clear"), role: .destructive) { study.clearMemories() }
         } message: {
-            Text("将删除「\(study.activePack.title)」的全部本机记忆条目，其他学习空间不受影响。")
+            Text(L(
+                "将删除「\(study.activePack.title)」的全部本机记忆条目，其他学习空间不受影响。",
+                "Deletes all local memory entries for \"\(study.activePack.title)\". Other spaces are unaffected."
+            ))
         }
     }
 }

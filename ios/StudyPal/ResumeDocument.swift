@@ -13,12 +13,12 @@ enum ResumeDocument {
 
         var errorDescription: String? {
             switch self {
-            case .tooLarge: return "请选择 15 MB 以内的文件。"
-            case .unsupported: return "请选择 PDF、DOCX 或 TXT 文件。"
-            case .unreadable: return "无法读取此文档。请重新保存文件后再试。"
-            case .lockedPDF: return "PDF 需要密码。请先解锁文件，再重新导入。"
-            case .emptyPDF: return "PDF 中没有可提取的文字。扫描件可先转成可复制文字的 PDF，或粘贴正文。"
-            case .emptyText: return "文档里没有可导入的文字。"
+            case .tooLarge: return L("请选择 15 MB 以内的文件。", "Please choose a file under 15 MB.")
+            case .unsupported: return L("请选择 PDF、DOCX 或 TXT 文件。", "Please choose a PDF, DOCX, or TXT file.")
+            case .unreadable: return L("无法读取此文档。请重新保存文件后再试。", "Could not read this file. Please re-save and try again.")
+            case .lockedPDF: return L("PDF 需要密码。请先解锁文件，再重新导入。", "This PDF is password-protected. Please unlock it first.")
+            case .emptyPDF: return L("PDF 中没有可提取的文字。扫描件可先转成可复制文字的 PDF，或粘贴正文。", "No extractable text found in this PDF. Try a searchable PDF or paste the text.")
+            case .emptyText: return L("文档里没有可导入的文字。", "No text found in this document.")
             }
         }
     }

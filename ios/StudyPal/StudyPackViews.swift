@@ -13,7 +13,7 @@ struct PackSwitcherToolbarMenu: View {
                 Button {
                     study.selectPack(pack.id)
                 } label: {
-                    let suffix = pack.isBuiltInTrial ? "（试用）" : ""
+                    let suffix = pack.isBuiltInTrial ? L("（试用）", " (Starter)") : ""
                     if pack.id == study.activePack.id {
                         Label("\(pack.title)\(suffix)", systemImage: "checkmark")
                     } else {
@@ -66,12 +66,12 @@ struct CreateStudyPackSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("学习主题") {
-                    TextField("例如：英语口语练习、操作系统、PMP 备考", text: $title)
-                    TextField("学习目标或补充说明（可选，例如：日常旅行交流）", text: $subtitle)
+                Section(L("学习主题", "Study Topic")) {
+                    TextField(L("例如：英语口语练习、操作系统、PMP 备考", "e.g., Spoken English, Operating Systems, PMP Prep"), text: $title)
+                    TextField(L("学习目标或补充说明（可选，例如：日常旅行交流）", "Goal or notes (optional, e.g., everyday travel)"), text: $subtitle)
                 }
                 Section {
-                    Picker("学习场景", selection: $mode) {
+                    Picker(L("学习场景", "Study Mode"), selection: $mode) {
                         ForEach(StudyMode.allCases) { item in
                             Text(item.displayName).tag(item)
                         }
@@ -83,38 +83,44 @@ struct CreateStudyPackSheet: View {
                     Text(mode.coachHint)
                 }
                 Section {
-                    Toggle("创建时由 AI 自动生成课程与练习", isOn: $autoGenerateCourse)
+                    Toggle(L("创建时由 AI 自动生成课程与练习", "Auto-generate lessons & quizzes with AI"), isOn: $autoGenerateCourse)
                     if autoGenerateCourse {
-                        Picker("课程节数", selection: $lessonCount) {
+                        Picker(L("课程节数", "Lessons"), selection: $lessonCount) {
                             ForEach(lessonOptions, id: \.self) { count in
-                                Text("\(count) 课").tag(count)
+                                Text(L("\(count) 课", "\(count) lessons")).tag(count)
                             }
                         }
                         .pickerStyle(.segmented)
 
-                        Picker("单课时长", selection: $minutesPerLesson) {
+                        Picker(L("单课时长", "Per Lesson"), selection: $minutesPerLesson) {
                             ForEach(minuteOptions, id: \.self) { mins in
-                                Text("\(mins) 分钟").tag(mins)
+                                Text(L("\(mins) 分钟", "\(mins) min")).tag(mins)
                             }
                         }
                         .pickerStyle(.segmented)
 
-                        Picker("当前基础", selection: $difficulty) {
+                        Picker(L("当前基础", "Current Level"), selection: $difficulty) {
                             ForEach(CourseDifficulty.allCases) { level in
                                 Text(level.displayName).tag(level)
                             }
                         }
                     }
                 } header: {
-                    Text("AI 课程规划")
+                    Text(L("AI 课程规划", "AI Course Plan"))
                 } footer: {
                     if autoGenerateCourse {
-                        Text("点击后将立刻返回主页并在后台生成课程与练习，完成后自动更新。当前引擎：\(ai.activeEngineTitle)。")
+                        Text(L(
+                            "点击后将立刻返回主页并在后台生成课程与练习，完成后自动更新。当前引擎：\(ai.activeEngineTitle)。",
+                            "Generation runs in the background after you return to Home and updates automatically. Engine: \(ai.activeEngineTitle)."
+                        ))
                     } else {
-                        Text("将先创建一个空白空间，进入后可随时让 AI 生成课程。")
+                        Text(L(
+                            "将先创建一个空白空间，进入后可随时让 AI 生成课程。",
+                            "Creates an empty space first. You can generate lessons with AI anytime."
+                        ))
                     }
                 }
-                Section("图标") {
+                Section(L("图标", "Icon")) {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 10) {
                         ForEach(iconChoices, id: \.self) { symbol in
                             Button {
@@ -136,7 +142,7 @@ struct CreateStudyPackSheet: View {
                 }
 
                 Section {
-                    Button(autoGenerateCourse ? "创建并开始后台生成课程" : "创建并切换到该空间") {
+                    Button(autoGenerateCourse ? L("创建并开始后台生成课程", "Create & Generate Course") : L("创建并切换到该空间", "Create & Switch Space")) {
                         createAndOptionallyGenerate()
                     }
                     .buttonStyle(ActionButton())
@@ -199,43 +205,48 @@ struct CourseGeneratorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("目标空间") {
-                    LabeledContent("学习主题", value: study.activePack.title)
-                    LabeledContent("学习场景", value: study.activePack.mode.displayName)
-                    LabeledContent("当前 AI 引擎", value: ai.activeEngineTitle)
+                Section(L("目标空间", "Target Space")) {
+                    LabeledContent(L("学习主题", "Topic"), value: study.activePack.title)
+                    LabeledContent(L("学习场景", "Mode"), value: study.activePack.mode.displayName)
+                    LabeledContent(L("当前 AI 引擎", "AI Engine"), value: ai.activeEngineTitle)
                 }
 
                 Section {
-                    Picker("课程节数", selection: $lessonCount) {
+                    Picker(L("课程节数", "Lessons"), selection: $lessonCount) {
                         ForEach(lessonOptions, id: \.self) { count in
-                            Text("\(count) 课").tag(count)
+                            Text(L("\(count) 课", "\(count) lessons")).tag(count)
                         }
                     }
                     .pickerStyle(.segmented)
 
-                    Picker("单课时长", selection: $minutesPerLesson) {
+                    Picker(L("单课时长", "Per Lesson"), selection: $minutesPerLesson) {
                         ForEach(minuteOptions, id: \.self) { mins in
-                            Text("\(mins) 分钟").tag(mins)
+                            Text(L("\(mins) 分钟", "\(mins) min")).tag(mins)
                         }
                     }
                     .pickerStyle(.segmented)
 
-                    Picker("当前基础", selection: $difficulty) {
+                    Picker(L("当前基础", "Current Level"), selection: $difficulty) {
                         ForEach(CourseDifficulty.allCases) { level in
                             Text(level.displayName).tag(level)
                         }
                     }
 
-                    TextField("补充侧重点（可选，例如：旅行点餐与酒店沟通）", text: $extraNote, axis: .vertical)
+                    TextField(L("补充侧重点（可选，例如：旅行点餐与酒店沟通）", "Focus areas (optional, e.g., dining & hotel check-in)"), text: $extraNote, axis: .vertical)
                         .lineLimit(2...4)
                 } header: {
-                    Text("定制课时与难度")
+                    Text(L("定制课时与难度", "Customize Pace & Level"))
                 } footer: {
-                    Text("点击后将立刻返回主页并在后台生成，完成后课程会自动刷新显示。\(ai.privacyNotice)")
+                    Text(L(
+                        "点击后将立刻返回主页并在后台生成，完成后课程会自动刷新显示。\(ai.privacyNotice)",
+                        "Runs in the background after you return to Home and updates automatically. \(ai.privacyNotice)"
+                    ))
                 }
 
                 Section {
-                    Button(isAlreadyRunning ? "当前空间正在后台生成课程…" : "开始生成 \(lessonCount) 节课程") {
+                    Button(isAlreadyRunning
+                           ? L("当前空间正在后台生成课程…", "Generating course in background…")
+                           : L("开始生成 \(lessonCount) 节课程", "Generate \(lessonCount) Lessons")) {
                         study.startCourseGeneration(
                             subject: study.activePack.title,
                             goal: study.activePack.subtitle,
@@ -286,16 +297,16 @@ struct TopicQuizGeneratorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("专项练习配置") {
-                    LabeledContent("当前空间", value: study.activePack.title)
+                Section(L("专项练习配置", "Quiz Settings")) {
+                    LabeledContent(L("当前空间", "Space"), value: study.activePack.title)
                     TextField(study.activePack.mode.quizFocusPlaceholder, text: $focusTopic)
-                    Picker("题目数量", selection: $count) {
+                    Picker(L("题目数量", "Questions"), selection: $count) {
                         ForEach(countOptions, id: \.self) { n in
-                            Text("\(n) 题").tag(n)
+                            Text(L("\(n) 题", "\(n) Qs")).tag(n)
                         }
                     }
                     .pickerStyle(.segmented)
-                    Picker("难度", selection: $difficulty) {
+                    Picker(L("难度", "Difficulty"), selection: $difficulty) {
                         ForEach(CourseDifficulty.allCases) { level in
                             Text(level.displayName).tag(level)
                         }
@@ -303,7 +314,9 @@ struct TopicQuizGeneratorSheet: View {
                 }
 
                 Section {
-                    Button(isAlreadyRunning ? "正在后台生成专项练习…" : "开始后台生成（\(count) 题）") {
+                    Button(isAlreadyRunning
+                           ? L("正在后台生成专项练习…", "Generating quiz in background…")
+                           : L("开始后台生成（\(count) 题）", "Generate \(count) Questions")) {
                         study.startTopicQuizGeneration(
                             subject: study.activePack.title,
                             focusTopic: focusTopic,
@@ -319,7 +332,10 @@ struct TopicQuizGeneratorSheet: View {
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     .disabled(isAlreadyRunning)
                 } footer: {
-                    Text("点击后将立刻返回练习页并在后台生成，完成后会自动出现在练习列表中。\(ai.privacyNotice)")
+                    Text(L(
+                        "点击后将立刻返回练习页并在后台生成，完成后会自动出现在练习列表中。\(ai.privacyNotice)",
+                        "Runs in the background and appears in Practice once ready. \(ai.privacyNotice)"
+                    ))
                 }
             }
             .navigationTitle(L("AI 生成专项练习", "Generate Topic Quiz"))
@@ -353,18 +369,26 @@ struct DocumentQuizGeneratorView: View {
     var body: some View {
         Form {
             Section {
-                TextField("资料标题（例如：第 3 章 进程调度）", text: $docTitle)
+                TextField(L("资料标题（例如：第 3 章 进程调度）", "Document title (e.g., Ch. 3 Process Scheduling)"), text: $docTitle)
                 Button {
                     showImporter = true
                 } label: {
-                    Label(filename.isEmpty ? "从「文件」导入 PDF / DOCX / TXT" : "已导入：\(filename)", systemImage: "doc.badge.plus")
+                    Label(
+                        filename.isEmpty
+                            ? L("从「文件」导入 PDF / DOCX / TXT", "Import PDF / DOCX / TXT from Files")
+                            : L("已导入：\(filename)", "Imported: \(filename)"),
+                        systemImage: "doc.badge.plus"
+                    )
                 }
-                TextField("或直接粘贴笔记、教材段落、文章正文…", text: $content, axis: .vertical)
+                TextField(L("或直接粘贴笔记、教材段落、文章正文…", "Or paste notes, textbook excerpts, or articles…"), text: $content, axis: .vertical)
                     .lineLimit(6...14)
             } header: {
-                Text("学习资料（当前空间：\(study.activePack.title)）")
+                Text(L("学习资料（当前空间：\(study.activePack.title)）", "Study Material (Space: \(study.activePack.title))"))
             } footer: {
-                Text("导入的文档仅保存在当前账号的本机 SQLite 数据库中。若当前处于「Agent 试用包」，生成内容会自动新建你的专属空间保存。")
+                Text(L(
+                    "导入的文档仅保存在当前账号的本机 SQLite 数据库中。若当前处于试用空间，生成内容会自动新建你的专属空间保存。",
+                    "Imported files stay in your local SQLite database on this device. If you're in the starter space, generated content is saved into a new personal space."
+                ))
             }
 
             if let importError {
@@ -377,7 +401,7 @@ struct DocumentQuizGeneratorView: View {
                 Button {
                     saveDocumentOnly()
                 } label: {
-                    Label("仅保存为空间资料", systemImage: "tray.and.arrow.down")
+                    Label(L("仅保存为空间资料", "Save Document Only"), systemImage: "tray.and.arrow.down")
                 }
                 .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isGenerating)
 
@@ -387,10 +411,10 @@ struct DocumentQuizGeneratorView: View {
                     if isGenerating {
                         HStack(spacing: 8) {
                             ProgressView()
-                            Text("AI 正在提炼要点并出题…")
+                            Text(L("AI 正在提炼要点并出题…", "Extracting key points & generating quiz…"))
                         }
                     } else {
-                        Text("AI 生成知识卡片与自测题（\(ai.mode.shortLabel)）")
+                        Text(L("AI 生成知识卡片与自测题（\(ai.mode.shortLabel)）", "Generate Summary & Quiz (\(ai.mode.shortLabel))"))
                     }
                 }
                 .buttonStyle(ActionButton())
@@ -402,9 +426,9 @@ struct DocumentQuizGeneratorView: View {
             }
 
             if let genError {
-                Section("提示") {
+                Section(L("提示", "Notice")) {
                     Text(genError).font(.footnote).foregroundStyle(.red)
-                    NavigationLink("AI 模型设置") { ModelSetupView() }
+                    NavigationLink(L("AI 模型设置", "AI Model Settings")) { ModelSetupView() }
                 }
             }
 
@@ -416,15 +440,15 @@ struct DocumentQuizGeneratorView: View {
             }
 
             if let generated {
-                Section("已生成并保存到空间") {
+                Section(L("已生成并保存到空间", "Saved to Space")) {
                     CoachMarkdown(generated.summary)
-                    LabeledContent("提炼核心要点", value: "\(generated.keyPoints.count) 个")
-                    LabeledContent("生成自测题目", value: "\(generated.questions.count) 道")
-                    Button("完成并返回") { dismiss() }
+                    LabeledContent(L("提炼核心要点", "Key Points"), value: L("\(generated.keyPoints.count) 个", "\(generated.keyPoints.count)"))
+                    LabeledContent(L("生成自测题目", "Questions"), value: L("\(generated.questions.count) 道", "\(generated.questions.count)"))
+                    Button(L("完成并返回", "Done")) { dismiss() }
                 }
             }
         }
-        .navigationTitle("导入资料与自动出题")
+        .navigationTitle(L("导入资料与自动出题", "Import & Generate Quiz"))
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(
             isPresented: $showImporter,
@@ -462,7 +486,7 @@ struct DocumentQuizGeneratorView: View {
     private func saveDocumentOnly() {
         let title = docTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if study.addDocument(title: title, filename: filename, content: content) != nil {
-            savedNotice = "已保存到当前空间的「我的资料」"
+            savedNotice = L("已保存到当前空间的「我的资料」", "Saved to My Documents in this space.")
         }
     }
 
@@ -474,7 +498,7 @@ struct DocumentQuizGeneratorView: View {
         let cleanContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanContent.isEmpty else { return }
         let title = docTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? (filename.isEmpty ? "自定义资料" : filename)
+            ? (filename.isEmpty ? L("自定义资料", "Custom Document") : filename)
             : docTitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
         _ = study.addDocument(title: title, filename: filename, content: cleanContent)
@@ -495,7 +519,10 @@ struct DocumentQuizGeneratorView: View {
                 await MainActor.run {
                     study.saveGeneratedStudyMaterial(parsed, sourceTitle: title)
                     generated = parsed
-                    savedNotice = "已生成课程章节与 \(parsed.questions.count) 道自测题，可在「学习」和「练习」中查看。"
+                    savedNotice = L(
+                        "已生成课程章节与 \(parsed.questions.count) 道自测题，可在「学习」和「练习」中查看。",
+                        "Generated a lesson and \(parsed.questions.count) quiz questions. Check Learn and Practice."
+                    )
                     isGenerating = false
                 }
             } catch {
@@ -521,7 +548,7 @@ struct StudyPackManagementView: View {
 
     var body: some View {
         List {
-            Section("我的学习空间") {
+            Section(L("我的学习空间", "My Study Spaces")) {
                 ForEach(study.visiblePacks) { pack in
                     Button {
                         study.selectPack(pack.id)
@@ -532,7 +559,7 @@ struct StudyPackManagementView: View {
                                 HStack(spacing: 6) {
                                     Text(pack.title).font(.headline).foregroundStyle(.primary)
                                     if pack.isBuiltInTrial {
-                                        Text("试用")
+                                        Text(L("试用", "Starter"))
                                             .font(.caption2.weight(.semibold))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
@@ -540,7 +567,10 @@ struct StudyPackManagementView: View {
                                             .foregroundStyle(Color.wechatInk)
                                     }
                                 }
-                                Text("\(pack.mode.displayName) · \(pack.totalCourseChapters) 章 · \(pack.totalQuestions.formatted()) 题")
+                                Text(L(
+                                    "\(pack.mode.displayName) · \(pack.totalCourseChapters) 章 · \(pack.totalQuestions.formatted()) 题",
+                                    "\(pack.mode.displayName) · \(pack.totalCourseChapters) lessons · \(pack.totalQuestions.formatted()) Qs"
+                                ))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -554,7 +584,7 @@ struct StudyPackManagementView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         if !pack.isBuiltInTrial {
-                            Button("删除", role: .destructive) {
+                            Button(L("删除", "Delete"), role: .destructive) {
                                 study.deletePack(pack.id)
                             }
                         }
@@ -563,17 +593,17 @@ struct StudyPackManagementView: View {
                 Button {
                     showCreatePack = true
                 } label: {
-                    Label("新建学习空间", systemImage: "plus.circle")
+                    Label(L("新建学习空间", "New Study Space"), systemImage: "plus.circle")
                 }
             }
 
-            Section("内置试用包") {
+            Section(L("内置试用包", "Built-in Starter Space")) {
                 if study.isBuiltInTrialHidden {
-                    Button("恢复「Agent 求职与面试（试用）」") {
+                    Button(L("恢复内置试用空间", "Restore Built-in Starter Space")) {
                         study.setBuiltInTrialHidden(false)
                     }
                 } else {
-                    Button("隐藏「Agent 求职与面试（试用）」") {
+                    Button(L("隐藏内置试用空间", "Hide Built-in Starter Space")) {
                         study.setBuiltInTrialHidden(true)
                     }
                     .disabled(study.visiblePacks.filter { !$0.isBuiltInTrial }.isEmpty)
@@ -584,7 +614,7 @@ struct StudyPackManagementView: View {
                 Button {
                     showImporter = true
                 } label: {
-                    Label("导入学习包（.json）", systemImage: "square.and.arrow.down")
+                    Label(L("导入学习包（.json）", "Import Study Pack (.json)"), systemImage: "square.and.arrow.down")
                 }
                 Button {
                     if let data = study.exportActivePackData() {
@@ -592,12 +622,15 @@ struct StudyPackManagementView: View {
                         showExporter = true
                     }
                 } label: {
-                    Label("导出当前空间为学习包", systemImage: "square.and.arrow.up")
+                    Label(L("导出当前空间为学习包", "Export Current Space"), systemImage: "square.and.arrow.up")
                 }
             } header: {
-                Text("学习包导入与导出")
+                Text(L("学习包导入与导出", "Import & Export"))
             } footer: {
-                Text("导出的学习包仅包含课程与题目结构，不包含个人账号与做题记录。")
+                Text(L(
+                    "导出的学习包仅包含课程与题目结构，不包含个人账号与做题记录。",
+                    "Exported study packs contain only lessons and questions — no account or progress data."
+                ))
             }
 
             if let notice {
@@ -607,7 +640,7 @@ struct StudyPackManagementView: View {
                 Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
             }
         }
-        .navigationTitle("学习空间管理")
+        .navigationTitle(L("学习空间管理", "Manage Study Spaces"))
         .sheet(isPresented: $showCreatePack) {
             CreateStudyPackSheet()
         }
@@ -621,9 +654,12 @@ struct StudyPackManagementView: View {
                 do {
                     let data = try Data(contentsOf: url)
                     let pack = try study.importStudyPack(from: data)
-                    notice = "已导入学习包「\(pack.title)」并切换为当前空间。"
+                    notice = L(
+                        "已导入学习包「\(pack.title)」并切换为当前空间。",
+                        "Imported \"\(pack.title)\" and switched to it."
+                    )
                 } catch {
-                    errorMessage = "导入失败：\(error.localizedDescription)"
+                    errorMessage = L("导入失败：\(error.localizedDescription)", "Import failed: \(error.localizedDescription)")
                 }
             case .failure(let error):
                 errorMessage = error.localizedDescription
@@ -636,7 +672,7 @@ struct StudyPackManagementView: View {
             defaultFilename: "\(study.activePack.title).studypack"
         ) { result in
             if case .success = result {
-                notice = "已导出「\(study.activePack.title)」学习包。"
+                notice = L("已导出「\(study.activePack.title)」学习包。", "Exported \"\(study.activePack.title)\".")
             }
         }
     }
@@ -657,21 +693,21 @@ struct AccountManagementView: View {
     var body: some View {
         Form {
             if let user = auth.currentUser {
-                Section("当前账号") {
-                    LabeledContent("身份", value: user.badgeText)
+                Section(L("当前账号", "Current Account")) {
+                    LabeledContent(L("身份", "Role"), value: user.badgeText)
                     if let username = user.username {
-                        LabeledContent("账号名", value: username)
+                        LabeledContent(L("账号名", "Username"), value: username)
                     }
-                    LabeledContent("注册时间", value: user.createdAt.formatted(date: .abbreviated, time: .shortened))
+                    LabeledContent(L("注册时间", "Created"), value: user.createdAt.formatted(date: .abbreviated, time: .shortened))
                 }
 
-                Section("修改昵称") {
-                    TextField("输入新昵称", text: $displayName)
-                    Button("保存昵称") {
+                Section(L("修改昵称", "Display Name")) {
+                    TextField(L("输入新昵称", "Enter new display name"), text: $displayName)
+                    Button(L("保存昵称", "Save Name")) {
                         Task {
                             do {
                                 try await auth.updateDisplayName(displayName)
-                                message = "昵称已更新"
+                                message = L("昵称已更新", "Display name updated.")
                                 errorMessage = nil
                             } catch {
                                 errorMessage = error.localizedDescription
@@ -683,15 +719,18 @@ struct AccountManagementView: View {
 
                 if user.isGuest {
                     Section {
-                        TextField("设置账号名或邮箱（3–48 位）", text: $upgradeUsername)
+                        TextField(L("设置账号名或邮箱（3–48 位）", "Username or email (3–48 chars)"), text: $upgradeUsername)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        SecureField("设置密码（至少 6 位）", text: $upgradePassword)
-                        Button("升级为正式账号（保留全部数据）") {
+                        SecureField(L("设置密码（至少 6 位）", "Password (6+ characters)"), text: $upgradePassword)
+                        Button(L("升级为正式账号（保留全部数据）", "Upgrade to Full Account (Keep All Data)")) {
                             Task {
                                 do {
                                     try await auth.upgradeGuest(username: upgradeUsername, displayName: displayName, password: upgradePassword)
-                                    message = "已升级为正式账号，你的所有学习空间与记录均已保留并同步云端。"
+                                    message = L(
+                                        "已升级为正式账号，你的所有学习空间与记录均已保留并同步云端。",
+                                        "Upgraded! All your study spaces and progress are preserved and synced."
+                                    )
                                     errorMessage = nil
                                 } catch {
                                     errorMessage = error.localizedDescription
@@ -703,9 +742,12 @@ struct AccountManagementView: View {
                         .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                         .disabled(auth.isBusy)
                     } header: {
-                        Text("升级访客账号")
+                        Text(L("升级访客账号", "Upgrade Guest Account"))
                     } footer: {
-                        Text("升级后可在其他设备使用账号密码登录并自动同步学习数据。")
+                        Text(L(
+                            "升级后可在其他设备使用账号密码登录并自动同步学习数据。",
+                            "Sign in on other devices and automatically sync your study progress."
+                        ))
                     }
                 }
 
@@ -717,32 +759,35 @@ struct AccountManagementView: View {
                 }
 
                 Section {
-                    Button("退出登录") {
+                    Button(L("退出登录", "Sign Out")) {
                         Task {
                             await auth.signOut()
                             dismiss()
                         }
                     }
-                    Button("永久注销账号并清除云端与本机数据", role: .destructive) {
+                    Button(L("永久注销账号并清除云端与本机数据", "Delete Account & All Data"), role: .destructive) {
                         confirmDelete = true
                     }
                 }
             }
         }
-        .navigationTitle("账号与隔离")
+        .navigationTitle(L("账号与隔离", "Account"))
         .onAppear {
             displayName = auth.currentUser?.displayName ?? ""
         }
-        .alert("确认注销账号？", isPresented: $confirmDelete) {
-            Button("取消", role: .cancel) {}
-            Button("永久注销", role: .destructive) {
+        .alert(L("确认注销账号？", "Delete Account?"), isPresented: $confirmDelete) {
+            Button(L("取消", "Cancel"), role: .cancel) {}
+            Button(L("永久注销", "Delete Permanently"), role: .destructive) {
                 Task {
                     try? await auth.deleteCurrentAccount()
                     dismiss()
                 }
             }
         } message: {
-            Text("该账号在服务端与本机 SQLite 中的所有学习空间、导入资料、做题进度和会话都将永久删除，且无法恢复。")
+            Text(L(
+                "该账号在服务端与本机 SQLite 中的所有学习空间、导入资料、做题进度和会话都将永久删除，且无法恢复。",
+                "All study spaces, imported documents, progress, and chats for this account on both server and device will be permanently deleted."
+            ))
         }
     }
 }

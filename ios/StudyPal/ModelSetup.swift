@@ -49,12 +49,14 @@ struct CustomModelPreset: Identifiable, Hashable {
     let baseURL: String
     let model: String
 
-    static let all: [CustomModelPreset] = [
-        CustomModelPreset(id: "deepseek", name: "DeepSeek", baseURL: "https://api.deepseek.com/v1", model: "deepseek-chat"),
-        CustomModelPreset(id: "qwen", name: "通义千问", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus"),
-        CustomModelPreset(id: "openai", name: "OpenAI", baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini"),
-        CustomModelPreset(id: "ollama", name: "本地 Ollama", baseURL: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b"),
-    ]
+    static var all: [CustomModelPreset] {
+        [
+            CustomModelPreset(id: "deepseek", name: "DeepSeek", baseURL: "https://api.deepseek.com/v1", model: "deepseek-chat"),
+            CustomModelPreset(id: "qwen", name: L("通义千问", "Qwen"), baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus"),
+            CustomModelPreset(id: "openai", name: "OpenAI", baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini"),
+            CustomModelPreset(id: "ollama", name: L("本地 Ollama", "Local Ollama"), baseURL: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b"),
+        ]
+    }
 }
 
 private enum CustomAIKeychain {
@@ -114,7 +116,10 @@ private enum CustomOpenAIClient {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedBase.isEmpty, !trimmedModel.isEmpty else {
-            throw CoachError.notConfigured("请先填写自定义模型的接口地址（Base URL）和模型名称。")
+            throw CoachError.notConfigured(L(
+                "请先填写自定义模型的接口地址（Base URL）和模型名称。",
+                "Please enter your custom model Base URL and model name first."
+            ))
         }
 
         let endpointString = trimmedBase.hasSuffix("/chat/completions")
@@ -123,11 +128,18 @@ private enum CustomOpenAIClient {
         guard let url = URL(string: endpointString),
               let scheme = url.scheme?.lowercased(),
               scheme == "https" || scheme == "http" else {
-            throw CoachError.notConfigured("自定义模型的接口地址无效，请输入以 https:// 或 http:// 开头的地址。")
+            throw CoachError.notConfigured(L(
+                "自定义模型的接口地址无效，请输入以 https:// 或 http:// 开头的地址。",
+                "Invalid Base URL. Please enter a URL starting with https:// or http://."
+            ))
         }
 
+        let persona = L(
+            "你是「学伴」学习教练，善于用清晰的中文讲解任意学科知识并引导练习。",
+            "You are StudyPal AI Coach, skilled at explaining any subject clearly in English and guiding practice."
+        )
         let systemPrompt = """
-        你是「学伴」学习教练，善于用清晰的中文讲解任意学科知识并引导练习。
+        \(persona)
         \(request.instruction)
         """
         let maxTokens = min(max(request.maxOutputTokens ?? 1_500, 128), 4_096)
@@ -157,13 +169,13 @@ private enum CustomOpenAIClient {
             do {
                 let (data, response) = try await session.data(for: urlReq)
                 guard let http = response as? HTTPURLResponse else {
-                    throw CoachError.remote("自定义模型返回了无效的 HTTP 响应。")
+                    throw CoachError.remote(L("自定义模型返回了无效的 HTTP 响应。", "Custom model returned an invalid HTTP response."))
                 }
                 return (http.statusCode, data)
             } catch let err as CoachError {
                 throw err
             } catch {
-                throw CoachError.remote("无法连接自定义模型：\(error.localizedDescription)")
+                throw CoachError.remote(L("无法连接自定义模型：\(error.localizedDescription)", "Could not reach custom model: \(error.localizedDescription)"))
             }
         }
 
@@ -176,9 +188,12 @@ private enum CustomOpenAIClient {
             if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let errDict = obj["error"] as? [String: Any],
                let message = errDict["message"] as? String, !message.isEmpty {
-                throw CoachError.remote("自定义模型调用失败（HTTP \(status)）：\(message)")
+                throw CoachError.remote(L("自定义模型调用失败（HTTP \(status)）：\(message)", "Custom model error (HTTP \(status)): \(message)"))
             }
-            throw CoachError.remote("自定义模型调用失败（HTTP \(status)），请检查接口地址、API Key 和模型名称。")
+            throw CoachError.remote(L(
+                "自定义模型调用失败（HTTP \(status)），请检查接口地址、API Key 和模型名称。",
+                "Custom model error (HTTP \(status)). Please check Base URL, API Key, and model name."
+            ))
         }
 
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -205,7 +220,10 @@ private enum CustomOpenAIClient {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedBase.isEmpty, !trimmedModel.isEmpty else {
-            throw CoachError.notConfigured("请先填写自定义模型的接口地址（Base URL）和模型名称。")
+            throw CoachError.notConfigured(L(
+                "请先填写自定义模型的接口地址（Base URL）和模型名称。",
+                "Please enter your custom model Base URL and model name first."
+            ))
         }
 
         let endpointString = trimmedBase.hasSuffix("/chat/completions")
@@ -214,11 +232,18 @@ private enum CustomOpenAIClient {
         guard let url = URL(string: endpointString),
               let scheme = url.scheme?.lowercased(),
               scheme == "https" || scheme == "http" else {
-            throw CoachError.notConfigured("自定义模型的接口地址无效，请输入以 https:// 或 http:// 开头的地址。")
+            throw CoachError.notConfigured(L(
+                "自定义模型的接口地址无效，请输入以 https:// 或 http:// 开头的地址。",
+                "Invalid Base URL. Please enter a URL starting with https:// or http://."
+            ))
         }
 
+        let persona = L(
+            "你是「学伴」学习教练，善于用清晰的中文讲解任意学科知识并引导练习。",
+            "You are StudyPal AI Coach, skilled at explaining any subject clearly in English and guiding practice."
+        )
         let systemPrompt = """
-        你是「学伴」学习教练，善于用清晰的中文讲解任意学科知识并引导练习。
+        \(persona)
         \(request.instruction)
         """
         let maxTokens = min(max(request.maxOutputTokens ?? 1_500, 128), 4_096)
@@ -247,11 +272,11 @@ private enum CustomOpenAIClient {
         do {
             (bytes, response) = try await session.bytes(for: urlReq)
         } catch {
-            throw CoachError.remote("无法连接自定义模型：\(error.localizedDescription)")
+            throw CoachError.remote(L("无法连接自定义模型：\(error.localizedDescription)", "Could not reach custom model: \(error.localizedDescription)"))
         }
 
         guard let http = response as? HTTPURLResponse else {
-            throw CoachError.remote("自定义模型返回了无效的 HTTP 响应。")
+            throw CoachError.remote(L("自定义模型返回了无效的 HTTP 响应。", "Custom model returned an invalid HTTP response."))
         }
         guard (200..<300).contains(http.statusCode) else {
             var errData = Data()
@@ -259,9 +284,12 @@ private enum CustomOpenAIClient {
             if let obj = try? JSONSerialization.jsonObject(with: errData) as? [String: Any],
                let errDict = obj["error"] as? [String: Any],
                let message = errDict["message"] as? String, !message.isEmpty {
-                throw CoachError.remote("自定义模型调用失败（HTTP \(http.statusCode)）：\(message)")
+                throw CoachError.remote(L("自定义模型调用失败（HTTP \(http.statusCode)）：\(message)", "Custom model error (HTTP \(http.statusCode)): \(message)"))
             }
-            throw CoachError.remote("自定义模型调用失败（HTTP \(http.statusCode)），请检查接口地址、API Key 和模型名称。")
+            throw CoachError.remote(L(
+                "自定义模型调用失败（HTTP \(http.statusCode)），请检查接口地址、API Key 和模型名称。",
+                "Custom model error (HTTP \(http.statusCode)). Please check Base URL, API Key, and model name."
+            ))
         }
 
         var accumulated = ""
@@ -543,9 +571,9 @@ final class ModelSetup: ObservableObject {
         defer { isTestingCustom = false }
 
         let probe = CoachRequest(
-            title: "连接测试",
-            instruction: "请只回复「连接成功」四个字。",
-            input: "测试连接",
+            title: L("连接测试", "Connection Test"),
+            instruction: L("请只回复「连接成功」四个字。", "Reply with only: Connected"),
+            input: L("测试连接", "Test connection"),
             maxOutputTokens: 32
         )
         do {
@@ -555,7 +583,10 @@ final class ModelSetup: ObservableObject {
                 apiKey: customAPIKey,
                 model: customModel
             )
-            customTestMessage = "连接成功（模型回复：\(reply.prefix(30))）"
+            customTestMessage = L(
+                "连接成功（模型回复：\(reply.prefix(30))）",
+                "Connected (Reply: \(reply.prefix(30)))"
+            )
         } catch {
             customTestError = error.localizedDescription
         }
@@ -648,7 +679,7 @@ final class ModelSetup: ObservableObject {
 
         case .official, .auto:
             guard let token = sessionToken, !token.isEmpty else {
-                throw CoachError.notConfigured("请先登录账号后再使用官方试用模型。")
+                throw CoachError.notConfigured(L("请先登录账号后再使用官方试用模型。", "Please sign in before using Official AI."))
             }
             do {
                 let response = try await StudyPalAPIClient.shared.officialAIChat(
@@ -693,7 +724,7 @@ final class ModelSetup: ObservableObject {
 
         case .official, .auto:
             guard let token = sessionToken, !token.isEmpty else {
-                throw CoachError.notConfigured("请先登录账号后再使用官方试用模型。")
+                throw CoachError.notConfigured(L("请先登录账号后再使用官方试用模型。", "Please sign in before using Official AI."))
             }
             do {
                 let res = try await StudyPalAPIClient.shared.officialAIChatStream(
@@ -705,7 +736,7 @@ final class ModelSetup: ObservableObject {
                     onDelta: onDelta
                 )
                 if let usage = res.usage {
-                    applyOfficialUsage(modelName: res.modelName ?? officialStatus?.modelName ?? "学伴官方模型", usage: usage)
+                    applyOfficialUsage(modelName: res.modelName ?? officialStatus?.modelName ?? L("学伴官方模型", "StudyPal Official AI"), usage: usage)
                 }
                 return res.content
             } catch {

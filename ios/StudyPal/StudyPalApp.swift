@@ -88,6 +88,9 @@ private struct StudyHome: View {
         .onChange(of: auth.sessionToken) { _, newToken in
             syncUserScope(auth.currentUser?.id, token: newToken)
         }
+        .onChange(of: language.resolved) { _, _ in
+            study.refreshBuiltInLanguage()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             guard let model = ai.model else { return }
             Task { await model.unload() }

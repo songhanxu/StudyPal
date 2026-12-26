@@ -301,7 +301,7 @@ final class StudyPalAPIClient {
         }
 
         guard let http = response as? HTTPURLResponse else {
-            throw StudyPalAPIError.network("无效的服务器响应")
+            throw StudyPalAPIError.network(L("无效的服务器响应", "Invalid server response"))
         }
         guard (200..<300).contains(http.statusCode) else {
             var errBytes = Data()
@@ -311,7 +311,7 @@ final class StudyPalAPIClient {
                 throw StudyPalAPIError.server(msg)
             }
             if http.statusCode == 401 { throw StudyPalAPIError.unauthorized }
-            throw StudyPalAPIError.server("请求失败（HTTP \(http.statusCode)）")
+            throw StudyPalAPIError.server(L("请求失败（HTTP \(http.statusCode)）", "Request failed (HTTP \(http.statusCode))"))
         }
 
         var accumulated = ""
@@ -347,7 +347,7 @@ final class StudyPalAPIClient {
 
         let cleaned = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else {
-            throw StudyPalAPIError.server("官方模型未返回有效文本，请重试。")
+            throw StudyPalAPIError.server(L("官方模型未返回有效文本，请重试。", "Official AI returned empty text. Please try again."))
         }
         return (cleaned, modelName, usage)
     }
@@ -404,7 +404,7 @@ final class StudyPalAPIClient {
         }
 
         guard let http = response as? HTTPURLResponse else {
-            throw StudyPalAPIError.network("无效的服务器响应")
+            throw StudyPalAPIError.network(L("无效的服务器响应", "Invalid server response"))
         }
 
         if http.statusCode == 401 {
@@ -420,7 +420,7 @@ final class StudyPalAPIClient {
                let msg = errObj["error"] as? String {
                 throw StudyPalAPIError.server(msg)
             }
-            throw StudyPalAPIError.server("请求失败（HTTP \(http.statusCode)）")
+            throw StudyPalAPIError.server(L("请求失败（HTTP \(http.statusCode)）", "Request failed (HTTP \(http.statusCode))"))
         }
 
         return try decoder.decode(T.self, from: data)

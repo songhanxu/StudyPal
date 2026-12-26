@@ -31,7 +31,7 @@ final class CoachConversation: ObservableObject {
                 try? JSONDecoder().decode(CoachChatMessage.self, from: SQLiteDatabase.readBlob(stmt, 0))
             }
         } catch {
-            errorMessage = "无法读取本机聊天记录。"
+            errorMessage = L("无法读取本机聊天记录。", "Unable to load local chat history.")
         }
     }
 
@@ -55,7 +55,7 @@ final class CoachConversation: ObservableObject {
         do {
             try append(.init(role: .user, text: text))
         } catch {
-            errorMessage = "无法保存消息，请检查本机存储后重试。"
+            errorMessage = L("无法保存消息，请检查本机存储后重试。", "Unable to save message. Please check device storage.")
             return false
         }
         errorMessage = nil
@@ -85,7 +85,7 @@ final class CoachConversation: ObservableObject {
         do {
             try append(.init(role: .user, text: text))
         } catch {
-            errorMessage = "无法保存消息，请检查本机存储后重试。"
+            errorMessage = L("无法保存消息，请检查本机存储后重试。", "Unable to save message. Please check device storage.")
             return false
         }
         errorMessage = nil
@@ -143,7 +143,7 @@ final class CoachConversation: ObservableObject {
             messages.removeAll()
             errorMessage = nil
         } catch {
-            errorMessage = "清空失败，聊天记录已保留。"
+            errorMessage = L("清空失败，聊天记录已保留。", "Failed to clear chat history.")
         }
     }
 }

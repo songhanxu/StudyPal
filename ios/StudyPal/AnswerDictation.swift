@@ -12,7 +12,12 @@ final class AnswerDictation: ObservableObject {
     @Published private(set) var transcript = ""
     @Published private(set) var error: String?
 
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
+    private func makeRecognizer() -> SFSpeechRecognizer? {
+        let id = AppLanguageManager.currentResolved.speechLocaleIdentifier
+        return SFSpeechRecognizer(locale: Locale(identifier: id))
+            ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+            ?? SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
+    }
     private var engine: AVAudioEngine?
     private var ownsAudioSession = false
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -38,24 +43,24 @@ final class AnswerDictation: ObservableObject {
         }
         guard sessionID == id else { return }
         guard speechAllowed else {
-            fail("请在系统设置中允许语音识别。")
+            fail(L("请在系统设置中允许语音识别。", "Please allow Speech Recognition in Settings."))
             return
         }
 
         let microphoneAllowed = await AVAudioApplication.requestRecordPermission()
         guard sessionID == id else { return }
         guard microphoneAllowed else {
-            fail("请在系统设置中允许使用麦克风。")
+            fail(L("请在系统设置中允许使用麦克风。", "Please allow Microphone access in Settings."))
             return
         }
 
-        guard let recognizer, recognizer.isAvailable else {
-            fail("语音识别暂时不可用，请稍后重试。")
+        guard let recognizer = makeRecognizer(), recognizer.isAvailable else {
+            fail(L("语音识别暂时不可用，请稍后重试。", "Speech recognition is temporarily unavailable."))
             return
         }
 
         guard recognizer.supportsOnDeviceRecognition else {
-            fail("此设备暂不支持离线中文语音识别，请使用键盘作答。")
+            fail(L("此设备暂不支持离线语音识别，请使用键盘作答。", "On-device speech recognition is unavailable on this device. Please use the keyboard."))
             return
         }
 
@@ -69,7 +74,7 @@ final class AnswerDictation: ObservableObject {
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else {
-                fail("没有找到可用的麦克风。")
+                fail(L("没有找到可用的麦克风。", "No available microphone found."))
                 return
             }
 
@@ -112,7 +117,7 @@ final class AnswerDictation: ObservableObject {
             }
             scheduleTimeout(for: id, delay: .seconds(55)) { $0.finish() }
         } catch {
-            fail("无法开始录音。\(error.localizedDescription)")
+            fail(L("无法开始录音。\(error.localizedDescription)", "Could not start recording: \(error.localizedDescription)"))
         }
     }
 
@@ -157,7 +162,7 @@ final class AnswerDictation: ObservableObject {
         let completion = deliver
         cancel()
         if text.isEmpty {
-            error = "没有识别到文字，请重试或使用键盘输入。"
+            error = L("没有识别到文字，请重试或使用键盘输入。", "No speech detected. Please try again or type.")
         } else {
             completion?(text)
         }
